@@ -1,6 +1,6 @@
 /* The customer control plane is separate from the legacy singleton owner engine.
    Every async operation is fenced by account generation and selected binding. */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCloudState, subscribeCloud } from "../../services/cloud";
 import { agentReadiness, createPipelineClient, pipelineErrorMessage, type PipelineAnswer, type PipelineAgent, type PipelineBoard, type PipelineClient, type PipelineCommand, type PipelineCommandType, type PipelineLearning, type PipelineProfile, type PipelineQuestion, type PipelineRun, type PipelineSession, type PipelineSettingsRecord, type PipelineTask, type PipelineTaskStatus, type VerifiedFact } from "../../services/applyPipeline";
 import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "../ui";
@@ -41,6 +41,22 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
   const [boardUrl, setBoardUrl] = useState("");
   const [boardLabel, setBoardLabel] = useState("");
   const [limit, setLimit] = useState(10);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editingSettings, setEditingSettings] = useState(false);
+  // Pin the revision the user actually edited. A poll may update the summary,
+  // but must not replace their draft or give it a newer expectedRevision.
+  const [profileDraft, pinProfile] = useState<{ base: PipelineProfile | null } | null>(null);
+  const [settingsDraft, pinSettings] = useState<PipelineSettingsRecord | null>(null);
+  const [switchTarget, setSwitchTarget] = useState<string | null>(null);
+  const setProfileDirty = useCallback((dirty: boolean) => pinProfile(prev => dirty ? prev ?? { base: privateData?.profile ?? null } : null), [privateData?.profile]);
+  const setSettingsDirty = useCallback((dirty: boolean) => pinSettings(prev => dirty ? prev ?? snapshot?.settings ?? null : null), [snapshot?.settings]);
+  const profileDirty = profileDraft !== null, settingsDirty = settingsDraft !== null;
+  const [profileReset, setProfileReset] = useState(0);
+  const [savingForm, setSavingForm] = useState<"profile" | "preferences" | null>(null);
+  const [stale, setStale] = useState(false);
+  const [refreshWarning, setRefreshWarning] = useState<string | null>(null);
+  const readSequence = useRef(0);
+  const reading = useRef(false);
   const generation = useRef(0);
   const alive = useRef(true);
   const pending = useRef(false);
@@ -57,7 +73,16 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
   const questions = privateData?.questions.filter(question => question.taskIds.some(id => tasks.some(task => task.id === id))) ?? [];
   const portals = [...new Set([...sessions.map(session => session.portal), ...tasks.map(task => task.job.portal ?? new URL(task.job.jobUrl).hostname)])];
   const ownProfile = privateData?.profile;
-  const runnable = !!selectedAgent && !!snapshot?.settings.data.enabled && !!ownProfile?.resumeApproved && !!ownProfile.facts.name && !!ownProfile.facts.email && Array.isArray(ownProfile.facts.skills?.value) && ownProfile.facts.skills.value.length > 0;
+  const profileReady = !!ownProfile?.resumeApproved && !!ownProfile.facts.name && !!ownProfile.facts.email && Array.isArray(ownProfile.facts.skills?.value) && ownProfile.facts.skills.value.length > 0;
+  const dirty = profileDirty || settingsDirty;
+  const runnable = !!selectedAgent && !!snapshot?.settings.data.enabled && profileReady && !dirty && !stale;
+  const profileBase = profileDraft ? profileDraft.base : ownProfile ?? null;
+  const preferencesBase = settingsDraft ?? snapshot?.settings;
+  const profileConflict = profileDirty && profileBase?.revision !== ownProfile?.revision;
+  const settingsConflict = settingsDirty && settingsDraft.revision !== snapshot?.settings.revision;
+  const showProfile = profileDirty || !ownProfile || editingProfile;
+  const showSettings = settingsDirty || editingSettings || (!!selectedAgent && profileReady && !snapshot?.settings.data.enabled);
+  const nextStep = !selectedAgent ? 'computer' : !profileReady || profileDirty ? 'profile' : !snapshot?.settings.data.enabled || settingsDirty ? 'preferences' : 'run';
 
   async function readSnapshot(client: PipelineClient): Promise<Snapshot> {
     const [agents, settings, runs, tasks, sessions] = await Promise.all([client.listAgents(), client.getSettings(), client.listRuns(), client.listTasks(), client.listSessions()]);
@@ -72,25 +97,37 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
   }
   async function reload(includePrivate = open, background = false) {
     const client = api.current, version = generation.current;
-    if (!client || !current(version) || pending.current) return;
-    pending.current = true;
+    if (!client || !current(version) || pending.current || (background && reading.current)) return;
+    const read = ++readSequence.current;
+    reading.current = true;
     if (!background) { setBusy(true); setError(null); }
     try {
       const [next, personal] = await Promise.all([readSnapshot(client), includePrivate ? readPrivate(client) : Promise.resolve(null)]);
-      if (!current(version)) return;
+      if (!current(version) || read !== readSequence.current) return;
       setSnapshot(next);
       if (personal) setPrivateData(personal);
+      setStale(false); setRefreshWarning(null);
       if (selection.current && !next.agents.some(agent => agent.bindingId === selection.current && !agent.revokedAt)) {
-        chooseBinding(""); setMessage("The selected agent was revoked. Select an active agent before requesting anything.");
+        chooseBinding(""); setMessage("This computer was disconnected. Choose a paired computer before starting a run.");
       }
-      setError(null);
     } catch (failure) {
-      if (current(version)) { setError(pipelineErrorMessage(failure)); setSnapshot(null); setPrivateData(null); }
-    } finally { if (current(version)) { pending.current = false; setBusy(false); } }
+      if (!current(version) || read !== readSequence.current) return;
+      setStale(true);
+      if (background || dirty) {
+        setRefreshWarning("Couldn’t refresh your status. Your edits are still here. Reload the pipeline before starting a run.");
+      } else { setError(pipelineErrorMessage(failure)); setSnapshot(null); setPrivateData(null); }
+    } finally { if (current(version) && read === readSequence.current) { reading.current = false; if (!background) setBusy(false); } }
+  }
+  function requestComputer(id: string) {
+    if (id === selection.current) return;
+    if (dirty) setSwitchTarget(id);
+    else chooseBinding(id);
   }
   function chooseBinding(id: string) {
     if (id === selection.current) return;
     generation.current++; api.current?.dispose(); api.current = null; pending.current = false;
+    readSequence.current++; reading.current = false;
+    setSwitchTarget(null); setEditingProfile(false); setEditingSettings(false); setProfileDirty(false); setSettingsDirty(false); setSavingForm(null); setRefreshWarning(null); setStale(false);
     selection.current = id; setBindingId(id); setCommand(null); setMessage(null); setError(null); setBusy(false); setPortal(""); setBoardUrl(""); setBoardLabel("");
     setSnapshot(previous => previous ? { ...previous, runs: [], tasks: [], sessions: [] } : null);
     setPrivateData(null);
@@ -121,19 +158,29 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
     if (!canRun) { setCommand(null); setMessage(null); }
   }, [canRun]);
 
-  async function operation<T>(run: (client: PipelineClient) => Promise<T>, success: (value: T) => string, cleanupAllowed = false): Promise<T | null> {
+  async function operation<T>(run: (client: PipelineClient) => Promise<T>, success: (value: T) => string, cleanupAllowed = false, acknowledged?: (value: T) => void, form?: 'profile' | 'preferences'): Promise<T | null> {
     const client = api.current, version = generation.current;
     if (!client || !current(version) || pending.current) return null;
     if (!cleanupAllowed && !access.current) { setError("Auto-apply access is required to start or change the pipeline. You can still cancel runs and revoke answers."); return null; }
-    pending.current = true; setBusy(true); setError(null); setMessage(null);
+    // A status poll is disposable; an explicit Save is not. Ignore any older read
+    // that finishes after a write, but never queue or repeat the write itself.
+    readSequence.current++; reading.current = false;
+    pending.current = true; setBusy(true); setSavingForm(form ?? null); setError(null); setMessage(null);
     try {
       const value = await run(client);
       if (!current(version)) return null;
       if (!cleanupAllowed && !access.current) { setError("Access changed while the request was in flight. Reload to check its status; no completion is confirmed."); return null; }
+      acknowledged?.(value);
       setMessage(success(value));
-      const [next, personal] = await Promise.all([readSnapshot(client), open ? readPrivate(client) : Promise.resolve(null)]);
-      if (!current(version)) return null;
-      setSnapshot(next); if (personal) setPrivateData(personal);
+      try {
+        const [next, personal] = await Promise.all([readSnapshot(client), open ? readPrivate(client) : Promise.resolve(null)]);
+        if (!current(version)) return null;
+        setSnapshot(next); if (personal) setPrivateData(personal);
+        setStale(false); setRefreshWarning(null);
+      } catch {
+        if (!current(version)) return null;
+        setStale(true); setRefreshWarning("Couldn’t refresh the latest status. Reload the pipeline to check it; don’t repeat the action.");
+      }
       return value;
     } catch (failure) {
       if (current(version)) {
@@ -142,7 +189,7 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
       }
       return null;
     }
-    finally { if (current(version)) { pending.current = false; setBusy(false); } }
+    finally { if (current(version)) { pending.current = false; setBusy(false); setSavingForm(null); } }
   }
   async function sendCommand(type: PipelineCommandType, targetPortal?: string, questionId?: string) {
     if (!selectedAgent) return;
@@ -150,7 +197,11 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
     if (result) setCommand(result);
   }
   const confirmProfile = async (input: { facts: Record<string, VerifiedFact>; resumeText: string; resumeApproved: boolean }) => {
-    await operation(client => client.confirmProfile({ ...input, expectedRevision: privateData?.profile?.revision ?? null }), () => "Profile confirmed. Previous saved answers and pending approvals were invalidated; review new questions before resuming.");
+    if (profileConflict) return;
+    await operation(client => client.confirmProfile({ ...input, expectedRevision: profileBase?.revision ?? null }), () => "Profile confirmed. Previous saved answers and pending approvals were invalidated; review new questions before resuming.", false, saved => {
+      setPrivateData(previous => previous ? { ...previous, profile: saved, learning: null } : null);
+      setProfileDirty(false); setEditingProfile(false);
+    }, 'profile');
   };
   const requestRun = async () => {
     if (!runnable || !canRun || !snapshot || !selectedAgent) return;
@@ -159,41 +210,85 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
         : !agentReadiness(selectedAgent).ready ? "Run queued for your selected agent. Its worker is offline, paused or incompatible; nothing has been submitted."
           : "Run queued for your selected agent. Track each task below; queued is not submitted.");
   };
-  const status = error ? "Unavailable · fail closed" : !snapshot ? "Checking backend…" : !snapshot.agents.some(agent => !agent.revokedAt) ? "Local worker not paired" : readiness?.label ?? "Select your local agent";
+  function goToNextStep() {
+    if (nextStep === 'profile') setEditingProfile(true);
+    if (nextStep === 'preferences') setEditingSettings(true);
+    const target = nextStep === 'computer' && !snapshot?.agents.some(a => !a.revokedAt) ? 'personal-agent-setup' : `pipeline-${nextStep}`;
+    requestAnimationFrame(() => document.getElementById(target)?.focus());
+  }
+  const status = !snapshot ? (error ? 'Status unavailable' : 'Checking your setup…') : !snapshot.agents.some(agent => !agent.revokedAt) ? 'No computer paired yet' : readiness?.label ?? 'Select your local agent';
   return <section className={`${cardCls} mt-5 overflow-hidden`} aria-label="Application pipeline">
     <div className="flex flex-wrap items-center justify-between gap-2 p-5">
-      <div><h3 className="text-[15px] font-extrabold">Your autonomous application pipeline</h3><p className="mt-1 max-w-3xl text-[12px] text-fnt">Confirm your facts once, choose your own local agent, and answer only new context-specific questions. Telegram is optional and never required to run.</p></div>
+      <div><h3 className="text-lg font-bold">Application setup</h3><p className="mt-1 text-sm text-fnt">Choose a computer, review your resume, then set your preferences. Saving adds your details to your account. It does not submit a job application.</p></div>
       <button type="button" className={btnGhost + btnSm} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close pipeline controls" : "Open pipeline controls"}</button>
       <div className="w-full text-[12px] text-mut" role="status">{status}</div>
       {!canRun && <p className="w-full text-[12px] text-warn">Auto-apply access is inactive. You can still inspect your data, cancel queued runs, pause an agent and revoke saved answers.</p>}
-      {error && <p role="alert" className="w-full text-[12px] text-red-400">{error}</p>}
+      {error && <p role="alert" className="w-full text-sm text-red-400">{error}</p>}
+      {message && <p role="status" className="w-full text-sm font-semibold text-ink">{message}</p>}
+      {refreshWarning && <p role="alert" className="w-full text-sm text-warn">{refreshWarning}</p>}
     </div>
-    {open && <div className="space-y-4 border-t border-line/10 p-5" aria-busy={busy}>
+    {(open || dirty) && <div hidden={!open} className="space-y-4 border-t border-line/10 p-5" aria-busy={busy}>
+      {snapshot && privateData && <section aria-label="Setup checklist" className="rounded-xl border border-line/15 bg-deep/35 p-4">
+        <ol className="grid gap-2 text-sm sm:grid-cols-3">
+          <li><b>1. Computer</b><br />{selectedAgent ? selectedAgent.label : 'Not selected'}</li>
+          <li><b>2. Resume and profile</b><br />{profileDirty ? 'Unsaved changes' : profileReady ? 'Ready' : 'Needs review'}</li>
+          <li><b>3. Preferences</b><br />{settingsDirty ? 'Unsaved changes' : snapshot.settings.data.enabled ? 'Enabled' : 'Not enabled'}</li>
+        </ol>
+        {nextStep !== 'run' && canRun && <button type="button" className={btnPrimary + ' mt-3'} onClick={goToNextStep}>
+          {nextStep === 'computer' ? snapshot.agents.some(a => !a.revokedAt) ? 'Choose your computer' : 'Pair your computer' : nextStep === 'profile' ? 'Review your resume and profile' : 'Choose job preferences'}
+        </button>}
+      </section>}
       <div className="flex flex-wrap items-end gap-2">
-        <label className="min-w-48 flex-1 text-[12px]">Your paired local agent
-          <select className="inp mt-1 w-full" aria-label="Pipeline agent" value={bindingId} onChange={event => chooseBinding(event.target.value)}>
+        <label className="min-w-48 flex-1 text-sm">Your paired computer
+          <select id="pipeline-computer" className="inp mt-1 w-full" aria-label="Pipeline agent" value={bindingId} onChange={event => requestComputer(event.target.value)}>
             <option value="">Select an agent explicitly</option>{snapshot?.agents.filter(agent => !agent.revokedAt).map(agent => <option key={agent.bindingId} value={agent.bindingId}>{agent.label} · {agentReadiness(agent).label}</option>)}
           </select>
         </label>
         <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={() => void reload(true)}>Reload pipeline</button>
       </div>
-      <div className="rounded-lg border border-line/10 bg-deep/40 p-3 text-[12px] text-fnt">
-        <p>This web app does not install or start a browser worker automatically. Pair your machine in “Your personal agent” below, then start the paired worker from the updated project checkout.</p>
-        <p className="mt-1">One-time dependency setup: <code>npm run apply:setup</code>. Pair this account: <code>npm run apply:pair</code>. Start the pipeline: <code>node scripts/apply-pipeline-worker.js</code>. Keep that terminal and machine online. Never use the owner service key.</p>
-        <p className="mt-1">{selectedAgent ? `Worker version: ${selectedAgent.engineVersion ?? "not reported"} · Last heartbeat: ${selectedAgent.heartbeatAt ? new Date(selectedAgent.heartbeatAt).toLocaleString() : "never"}.` : "No selected worker. Pairing alone is not an installation or a live heartbeat."}</p>
-        <p className="mt-1">Cloud-browser installation, AI rewriting and real job-site execution are not performed by this panel.</p>
-      </div>
-      {!snapshot && <p className="text-[12px] text-warn">Pipeline controls are unavailable until the authenticated backend responds. No legacy owner or synthetic fallback is used.</p>}
+      {switchTarget !== null && <div className="rounded-lg border border-warn/40 p-3 text-sm"><p role="alert">Switching computers will discard your unsaved changes. Keep editing to save them first.</p>
+        <button type="button" className={btnPrimary + btnSm + ' mt-2'} onClick={() => setSwitchTarget(null)}>Keep editing</button>{' '}
+        <button type="button" className={btnGhost + btnSm} onClick={() => chooseBinding(switchTarget)}>Discard and switch computer</button>
+      </div>}
+      {!snapshot && <p className="text-sm text-warn">We couldn’t load your setup. Use Reload pipeline to try again. No application has been requested.</p>}
       {snapshot && <>
+        {privateData && <>
+          <div id="pipeline-profile" tabIndex={-1} className="rounded-xl border border-line/10 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-base font-bold">{ownProfile ? `Profile saved · Resume ${ownProfile.resumeApproved ? 'approved' : 'not approved'}` : 'Review your resume and profile'}</h4>
+              {!showProfile && <button type="button" className={btnGhost + btnSm} onClick={() => setEditingProfile(true)}>Edit profile</button>}
+              {showProfile && (ownProfile || profileDirty) && <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={() => { setProfileDirty(false); setProfileReset(n => n + 1); setEditingProfile(false); }}>{profileDirty ? 'Discard profile changes' : 'Close profile editor'}</button>}
+            </div>
+            {profileConflict && <div className="my-2 text-sm"><p role="alert">Your profile was changed elsewhere. Your edits are still shown below. Copy anything you want to keep before loading the saved profile.</p>
+              <button type="button" className={btnGhost + btnSm} onClick={() => { setProfileDirty(false); setEditingProfile(true); }}>Load saved profile</button></div>}
+            {showProfile && <PipelineProfileForm key={`profile:${bindingId}:${profileBase?.revision ?? 'none'}:${profileReset}`} profile={profileBase} busy={busy} canEdit={canRun && !profileConflict} saving={savingForm === 'profile'} onDirtyChange={setProfileDirty} onConfirm={confirmProfile}
+              onImport={async () => { const client = api.current, version = generation.current; if (!client || !current(version) || !access.current) return null; const draft = await client.importDraft(); return current(version) && access.current ? draft : null; }} />}
+          </div>
+          <div id="pipeline-preferences" tabIndex={-1} className="rounded-xl border border-line/10 p-4">
+            {settingsConflict && <div className="my-2 text-sm"><p role="alert">Your preferences were changed elsewhere. Your edits are still shown below. Copy anything you want to keep before loading the saved preferences.</p>
+              <button type="button" className={btnGhost + btnSm} onClick={() => { setSettingsDirty(false); setEditingSettings(true); }}>Load saved preferences</button></div>}
+            {showSettings && preferencesBase ? <PipelineSettingsForm key={`settings:${bindingId}:${preferencesBase.revision}`} value={preferencesBase.data} busy={busy} canEdit={canRun && !settingsConflict} saving={savingForm === 'preferences'} onDirtyChange={setSettingsDirty}
+              onSave={async settings => { if (settingsConflict) return; await operation(client => client.putSettings({ expectedRevision: preferencesBase.revision, settings }), () => 'Preferences saved. Pending approvals must be checked again.', false, saved => {
+                setSnapshot(previous => previous ? { ...previous, settings: saved } : null);
+                setPrivateData(previous => previous ? { ...previous, learning: null } : null);
+                setSettingsDirty(false); setEditingSettings(false);
+              }, 'preferences'); }} /> : <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-base font-bold">Job preferences</h4>
+                <p className="mt-1 text-sm text-fnt">{!snapshot.settings.data.enabled ? 'Not enabled. You can set this up after reviewing your resume.' : snapshot.settings.data.autoSubmit ? 'Auto-submit eligible matches · Your permission for similar jobs on each site is still required.' : 'Review matches myself · No automatic submission.'}</p></div>
+                <button type="button" className={btnGhost + btnSm} onClick={() => setEditingSettings(true)}>Edit preferences</button></div>}
+          </div>
+        </>}
         <div className="flex flex-wrap items-end gap-2 rounded-lg border border-line/10 p-3">
           <label className="text-[12px]">Maximum tasks this run<input className="inp mt-1 block w-28" aria-label="Pipeline run task limit" type="number" min="1" max="100" value={limit} disabled={busy || !canRun} onChange={event => setLimit(Number(event.target.value))} /></label>
           <button type="button" className={btnPrimary + btnSm} disabled={busy || !canRun || !runnable} onClick={() => void requestRun()}>Run my pipeline</button>
           <button type="button" className={btnDanger + btnSm} disabled={busy || !snapshot.settings.data.enabled} onClick={() => void operation(client => client.putSettings({ expectedRevision: snapshot.settings.revision, settings: { ...snapshot.settings.data, enabled: false, autoSubmit: false } }), () => "Pipeline disabled. Future cycles are stopped; ambiguous past submission attempts remain unverified.", true)}>Turn pipeline off</button>
           <button type="button" className={btnDanger + btnSm} disabled={busy || !selectedAgent} onClick={() => void sendCommand("pause")}>Pause selected agent</button>
           <button type="button" className={btnGhost + btnSm} disabled={busy || !canRun || !selectedAgent} onClick={() => void sendCommand("resume")}>Resume selected agent</button>
-          <p className="w-full text-[11px] text-mut">{!runnable ? "Select an agent, confirm name/email/skills and approve your exact resume, then save enabled preferences before running." : snapshot.settings.data.autoSubmit ? "Auto-submit is explicitly enabled, but every task must still pass the safety gates." : "Review mode: prepare only; no automatic submission."} Offline workers keep requests queued, never silently completed.</p>
+          <p className="w-full text-sm text-fnt">{dirty ? 'Save or discard your changes before starting a run.' : stale ? 'Reload the pipeline to check your current settings before starting a run.' : !runnable ? 'Finish the setup checklist before starting a run.' : snapshot.settings.data.autoSubmit ? 'Saved mode: auto-submit eligible matches with your current permission. Jobs that need your input wait for review.' : 'Saved mode: review only. No automatic submissions.'} {selectedAgent && !readiness?.ready && 'This computer is offline or not ready. A requested run will stay in the queue.'}</p>
         </div>
-        <section aria-label="Selected agent sessions" className="rounded-xl border border-line/10 p-4">
+        <details className="rounded-xl border border-line/10 p-4"><summary className="cursor-pointer font-semibold">Computer and sign-in tools</summary>
+          <p className="my-2 text-sm text-fnt">Telegram is optional. Keep the paired computer online when you want it to process jobs.</p>
+          <p className="text-xs text-mut">{selectedAgent ? `Worker version: ${selectedAgent.engineVersion ?? 'not reported'} · Last heartbeat: ${selectedAgent.heartbeatAt ? new Date(selectedAgent.heartbeatAt).toLocaleString() : 'never'}.` : 'No computer selected.'}</p>
+          <details className="my-2 text-sm"><summary className="cursor-pointer">Manual installation instructions</summary><p>On the computer that will process jobs, run <code>npm run apply:setup</code>, pair with <code>npm run apply:pair</code>, then start <code>node scripts/apply-pipeline-worker.js</code>. Do not share your pairing code.</p></details>
+        <section aria-label="Selected agent sessions" className="mt-3">
           <h4 className="text-[14px] font-bold">Sign-in and session checks · selected agent only</h4>
           <p className="mt-1 text-[11px] text-mut">Passwords, cookies and binding secrets never appear here. Sign in in the local browser yourself; session metadata is observed by that same agent, not by this web browser.</p>
           <p className="mt-1 text-[11px] text-mut">Portal commands use an eligible application belonging to this agent. Question review opens the exact application linked to that question; a sign-in command is not an application review or submission.</p>
@@ -204,12 +299,8 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
           {sessions.length === 0 && <p className="mt-2 text-[12px] text-mut">No observed sessions for this selected agent.</p>}
           <ul className="mt-2 space-y-1 text-[12px]">{sessions.map(session => <li key={session.portal}>{session.portal} · {session.status === "authenticated" ? "Sign-in observed" : session.status.replaceAll("_", " ")} · Checked {new Date(session.checkedAt).toLocaleString()}{session.accountLabel ? ` · ${session.accountLabel}` : ""}</li>)}</ul>
           {command && <p className="mt-2 text-[11px] text-mut">Last command: {command.type.replaceAll("_", " ")} · {command.status}. Session verification must be observed separately.</p>}
-        </section>
+        </section></details>
         {privateData ? <>
-          <PipelineProfileForm key={`profile:${bindingId}:${privateData.profile?.revision ?? "none"}`} profile={privateData.profile} busy={busy} canEdit={canRun} onConfirm={confirmProfile}
-            onImport={async () => await operation(client => client.importDraft(), () => "Loaded your own saved draft. Extraction is unverified; check all values and explicitly approve the resume before confirming.")} />
-          <PipelineSettingsForm key={`settings:${bindingId}:${snapshot.settings.revision}`} value={snapshot.settings.data} busy={busy} canEdit={canRun}
-            onSave={async settings => { await operation(client => client.putSettings({ expectedRevision: snapshot.settings.revision, settings }), () => "Preferences saved. Pending approvals were invalidated so the worker must recheck the current rules."); }} />
           <section aria-label="Pipeline action needed" className="rounded-xl border border-line/10 p-4">
             <h4 className="text-[14px] font-bold">Action needed · answer once in the same context</h4>
             <p className="mt-1 text-[12px] text-mut">Unknown answers stay blank. The backend batches the same meaning, control, offered options and context. No blanket global answer or legal consent is inferred.</p>
@@ -283,7 +374,6 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
           </li>)}</ul>}
         </section>
       </>}
-      {message && <p role="status" className="text-[12px] text-fnt">{message}</p>}
     </div>}
   </section>;
 }
