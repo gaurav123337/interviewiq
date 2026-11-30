@@ -27,7 +27,7 @@ test("spaced-repetition deck exposes answers and records a review @journey @simu
 
 test("local function exercise can be edited and executed @journey @simulated", async ({ page }, info) => {
   await page.goto("#/playground");
-  await page.getByRole("button", { name: "🧩 Once Easy Functions", exact: true }).click();
+  await page.getByRole("button", { name: /^🧩 Once (?:🎯 Daily )?Easy Functions$/ }).click();
   await page.getByRole("textbox", { name: "", exact: true }).fill("function once(fn) { let called = false, result; return function(...args) { if (!called) { called = true; result = fn.apply(this, args); } return result; }; }");
   await page.getByRole("button", { name: "✓ Test (3)", exact: true }).click();
   await expect(page.getByText("3/3 passing", { exact: true })).toBeVisible();

@@ -37,13 +37,24 @@ const run = (bindingId = AGENT_A, id = RUN_A): PipelineRun => ({ id, bindingId, 
 const task = (id = TASK_A, title = "Synthetic role A", bindingId = AGENT_A, runId = RUN_A): PipelineTask => ({ id, runId, bindingId, status: "waiting_answer", profileRevision: 1, settingsRevision: 1, answersRevision: 1, score: 100, reason: "new context question", job: { jobUrl: `https://careers.example.com/job/${id}`, title, company: "Synthetic Company", description: "Test fixture", skills: ["typescript"], location: "Remote", portal: "boards.example.com" } });
 const question: PipelineQuestion = { id: "40000000-0000-4000-8000-000000000001", questionKey: "same-question-context", meaning: "noticePeriod", questionText: "What is your notice period?", controlType: "select", options: ["Immediately", "30 days"], context: { employer: "Synthetic Company", portal: "boards.example.com" }, scope: "employer", scopeKey: "Synthetic Company", currency: null, reason: "No verified fact", profileRevision: 1, status: "pending", answerId: null, taskIds: [TASK_A, TASK_B], createdAt: now, updatedAt: now };
 const answer: PipelineAnswer = { id: "50000000-0000-4000-8000-000000000001", meaning: question.meaning, questionText: question.questionText, controlType: question.controlType, options: question.options, context: question.context, answer: "30 days", scope: question.scope, scopeKey: question.scopeKey, profileRevision: 1, confirmedAt: now, expiresAt: "2099-01-01T00:00:00.000Z", revokedAt: null, provenance: "user" };
-function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
+function deferred<T>() { let resolve!: (value: T) => void, reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 function switchAccount(userId: string | null) { state.user = userId ? { id: userId } : null; for (const fn of [...state.listeners]) fn({ user: state.user }); }
 async function openPanel(canRun = true) {
   render(<ApplyPipelinePanel canRun={canRun} />);
   await screen.findByText("Select your local agent");
   fireEvent.click(screen.getByRole("button", { name: "Open pipeline controls" }));
-  await screen.findByRole("button", { name: "Confirm my profile" });
+  await screen.findByRole("region", { name: "Pipeline action needed" });
+}
+function clickButton(name: string) { fireEvent.click(screen.getByRole("button", { name })); }
+function runButton() { return screen.getByRole<HTMLButtonElement>("button", { name: "Run my pipeline" }); }
+const enableLabel = "Enable the application pipeline for my account";
+const disabledSettings = { ...settings, data: { ...settings.data, enabled: false } };
+const enabledRevision = { ...settings, revision: 2 };
+async function openPreferencesSetup() {
+  state.getSettings.mockResolvedValue(disabledSettings);
+  await openPanel();
+  fireEvent.change(screen.getByLabelText("Pipeline agent"), { target: { value: AGENT_A } });
+  await screen.findByRole("button", { name: "Save pipeline preferences" });
 }
 async function selectAgent(id = AGENT_A) {
   fireEvent.change(screen.getByLabelText("Pipeline agent"), { target: { value: id } });
@@ -67,25 +78,135 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("integrated customer pipeline", () => {
+  it("does not lose a preferences Save click to an in-flight background poll", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await openPreferencesSetup();
+      const poll = deferred<PipelineSettingsRecord>();
+      state.getSettings.mockClear().mockReturnValueOnce(poll.promise);
+      await act(async () => { vi.advanceTimersByTime(15000); });
+      expect(state.getSettings).toHaveBeenCalledOnce();
+
+      fireEvent.click(screen.getByLabelText(enableLabel));
+      state.putSettings.mockImplementationOnce(async () => {
+        state.getSettings.mockResolvedValue(enabledRevision);
+        return enabledRevision;
+      });
+      await act(async () => clickButton("Save pipeline preferences"));
+      await act(async () => poll.resolve(disabledSettings));
+      expect(state.putSettings.mock.calls).toEqual([[{ expectedRevision: 1, settings: settings.data }]]);
+      await screen.findByRole("button", { name: "Edit preferences" });
+      clickButton("Edit preferences");
+      expect(screen.getByLabelText<HTMLInputElement>(enableLabel).checked).toBe(true);
+      expect(state.requestRun).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it("retains the saved acknowledgement when a preference write succeeds but its refresh fails", async () => {
+    await openPreferencesSetup();
+    fireEvent.click(screen.getByLabelText(enableLabel));
+    const refresh = deferred<PipelineSettingsRecord>();
+    state.getSettings.mockReturnValueOnce(refresh.promise);
+    clickButton("Save pipeline preferences");
+    await screen.findByText(/Preferences saved\./i);
+    expect(state.putSettings).toHaveBeenCalledOnce();
+    await act(async () => refresh.reject(new PipelineError("Unable to refresh pipeline settings.")));
+    await screen.findByRole("alert");
+    expect(screen.getByText(/Preferences saved\./i)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/refresh|reload/i);
+    expect(screen.queryByRole<HTMLButtonElement>("button", { name: "Run my pipeline" })?.disabled ?? true).toBe(true);
+    expect(state.requestRun).not.toHaveBeenCalled();
+    state.getSettings.mockResolvedValue(enabledRevision);
+    clickButton("Reload pipeline");
+    await waitFor(() => expect(runButton().disabled).toBe(false));
+    expect(state.putSettings).toHaveBeenCalledOnce();
+  });
+  it("a double-click on Save makes only one preferences write", async () => {
+    await openPreferencesSetup();
+    const pending = deferred<PipelineSettingsRecord>();
+    state.putSettings.mockReturnValueOnce(pending.promise);
+    fireEvent.click(screen.getByLabelText(enableLabel));
+    const save = screen.getByRole("button", { name: "Save pipeline preferences" });
+    act(() => { save.click(); save.click(); });
+    expect(state.putSettings).toHaveBeenCalledOnce();
+    state.getSettings.mockResolvedValue(enabledRevision);
+    await act(async () => pending.resolve(enabledRevision));
+    await screen.findByRole("button", { name: "Edit preferences" });
+    expect(state.putSettings.mock.calls).toEqual([[{ expectedRevision: 1, settings: settings.data }]]);
+    expect(state.requestRun).not.toHaveBeenCalled();
+  });
+  it("distinguishes a saved profile from an approved resume when setup is partial", async () => {
+    state.getProfile.mockResolvedValue({ ...profile, resumeApproved: false });
+    await openPanel();
+    fireEvent.change(screen.getByLabelText("Pipeline agent"), { target: { value: AGENT_A } });
+    await screen.findByText(/Profile saved · Resume not approved/i);
+    expect(screen.getByText(/Review your resume and profile/i)).toBeTruthy();
+    expect(runButton().disabled).toBe(true);
+    fireEvent.click(runButton());
+    expect(state.requestRun).not.toHaveBeenCalled();
+    expect(state.confirmProfile).not.toHaveBeenCalled();
+  });
+  it.each(["profile", "preferences"] as const)("blocks Run for dirty %s edits until they are discarded or saved", async kind => {
+    await openPanel(); await selectAgent();
+    const profileEdit = kind === "profile";
+    const edit = `Edit ${kind}`, field = profileEdit ? "Full name" : "Pipeline target roles";
+    const original = profileEdit ? "Synthetic A User" : "TypeScript Engineer", revised = profileEdit ? "Revised User" : "Revised role";
+    clickButton(edit);
+    const change = () => fireEvent.change(screen.getByLabelText(field), { target: { value: revised } });
+    change();
+    expect(runButton().disabled).toBe(true);
+    expect(screen.getByText("Save or discard your changes before starting a run.")).toBeTruthy();
+    fireEvent.click(runButton());
+    expect(state.requestRun).not.toHaveBeenCalled();
+    clickButton(profileEdit ? "Discard profile changes" : "Discard changes");
+    await waitFor(() => expect(runButton().disabled).toBe(false));
+    expect(state.confirmProfile).not.toHaveBeenCalled(); expect(state.putSettings).not.toHaveBeenCalled();
+
+    // Discard can leave the editor open or return to its summary; either way, the discarded value must be gone.
+    if (!screen.queryByLabelText(field)) clickButton(edit);
+    expect(screen.getByLabelText<HTMLInputElement>(field).value).toBe(original);
+    change();
+    expect(runButton().disabled).toBe(true);
+    if (profileEdit) {
+      const saved = { ...profile, revision: 2, facts: { ...profile.facts, name: { ...profile.facts.name, value: revised } } };
+      state.confirmProfile.mockResolvedValue(saved); state.getProfile.mockResolvedValue(saved);
+      fireEvent.click(screen.getByLabelText("I approve this exact resume for applications. No AI rewriting is authorized."));
+      fireEvent.click(screen.getByLabelText("I checked every populated fact and its scope/expiry; these are my factual answers."));
+      clickButton("Confirm my profile");
+      await waitFor(() => expect(state.confirmProfile).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 1, resumeApproved: true, facts: expect.objectContaining({ name: expect.objectContaining({ value: revised }) }) })));
+    } else {
+      const saved = { ...settings, revision: 2, data: { ...settings.data, roles: [revised] } };
+      state.putSettings.mockResolvedValue(saved); state.getSettings.mockResolvedValue(saved);
+      clickButton("Save pipeline preferences");
+      await waitFor(() => expect(state.putSettings).toHaveBeenCalledWith({ expectedRevision: 1, settings: saved.data }));
+    }
+    await waitFor(() => expect(runButton().disabled).toBe(false));
+    expect(state.requestRun).not.toHaveBeenCalled();
+    fireEvent.click(runButton());
+    await waitFor(() => expect(state.requestRun.mock.calls).toEqual([[AGENT_A, "review", 10]]));
+  });
   it("loads metadata collapsed without reading or showing the resume, then requires explicit agent selection", async () => {
     render(<ApplyPipelinePanel canRun={true} />);
     await screen.findByText("Select your local agent");
     expect(state.getProfile).not.toHaveBeenCalled(); expect(state.listAnswers).not.toHaveBeenCalled();
     expect(screen.queryByText(/Synthetic A User/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open pipeline controls" }));
-    await screen.findByRole("button", { name: "Confirm my profile" });
+    await screen.findByRole("button", { name: "Edit profile" });
+    expect(screen.queryByLabelText("Exact resume text")).toBeNull();
     expect((screen.getByLabelText("Pipeline agent") as HTMLSelectElement).value).toBe("");
     expect(screen.getByRole("button", { name: "Run my pipeline" }).hasAttribute("disabled")).toBe(true);
     await selectAgent();
     fireEvent.click(screen.getByRole("button", { name: "Run my pipeline" }));
     await screen.findByText(/Run queued for your selected agent. Track/);
     expect(state.requestRun.mock.calls).toEqual([[AGENT_A, "review", 10]]);
+    fireEvent.click(screen.getByText("Computer and sign-in tools"));
     expect(screen.getByText(/Telegram is optional/)).toBeTruthy();
   });
   it("offline queues are not reported as started or submitted and expose explicit local setup instructions", async () => {
     state.listAgents.mockResolvedValue([{ ...agent(), heartbeatAt: null, engineVersion: null, capabilities: [], status: null }]);
     await openPanel(); await selectAgent();
+    fireEvent.click(screen.getByText("Computer and sign-in tools"));
     expect(screen.getByText(/Worker version: not reported/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Manual installation instructions"));
     expect(screen.getByText("node scripts/apply-pipeline-worker.js")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Run my pipeline" }));
     await screen.findByText(/Its worker is offline, paused or incompatible; nothing has been submitted/);
@@ -103,7 +224,8 @@ describe("integrated customer pipeline", () => {
     fireEvent.click(screen.getByLabelText("I approve this exact resume for applications. No AI rewriting is authorized."));
     fireEvent.click(screen.getByLabelText("I checked every populated fact and its scope/expiry; these are my factual answers."));
     state.getProfile.mockResolvedValue({ ...profile, revision: 2 });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm my profile" }));
+    const confirm = screen.getByRole("button", { name: "Confirm my profile" });
+    act(() => { confirm.click(); confirm.click(); });
     await screen.findByText(/Previous saved answers and pending approvals were invalidated/);
     expect(state.confirmProfile).toHaveBeenCalledOnce();
     const input = state.confirmProfile.mock.calls[0][0];
@@ -152,6 +274,7 @@ describe("integrated customer pipeline", () => {
     expect(screen.getByRole("button", { name: "Open question for human review" })).toBeTruthy();
     expect(state.answerQuestion).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Open question for human review" }));
+    fireEvent.click(screen.getByText("Computer and sign-in tools"));
     await screen.findByText(/Last command: open question · queued/);
     expect(state.requestCommand.mock.calls).toEqual([[AGENT_A, "open_question", { questionId: legal.id }]]);
   });
@@ -161,6 +284,7 @@ describe("integrated customer pipeline", () => {
     fireEvent.change(screen.getByLabelText("Pipeline agent"), { target: { value: AGENT_A } });
     await screen.findByRole("button", { name: "Cancel pipeline run" });
     expect(screen.getByRole("button", { name: "Run my pipeline" }).hasAttribute("disabled")).toBe(true);
+    clickButton("Edit profile");
     expect(screen.getByRole("button", { name: "Confirm my profile" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel pipeline run" }));
     await screen.findByText(/Run cancelled. Attempts/); expect(state.cancelRun.mock.calls).toEqual([[RUN_A]]);
@@ -172,6 +296,7 @@ describe("integrated customer pipeline", () => {
   });
   it("signin/check-session commands target the exact own binding and portal; queue isn't session proof", async () => {
     await openPanel(); await selectAgent(AGENT_B);
+    fireEvent.click(screen.getByText("Computer and sign-in tools"));
     fireEvent.change(screen.getByLabelText("Selected agent portal"), { target: { value: "boards.example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in on selected agent" }));
     await screen.findByText(/Last command: retry login · queued/);
@@ -186,35 +311,118 @@ describe("integrated customer pipeline", () => {
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Open pipeline controls" }));
     expect(screen.queryByRole("button", { name: "Run my pipeline" })).toBeNull(); expect(state.requestRun).not.toHaveBeenCalled();
-    expect(screen.getByText(/No legacy owner or synthetic fallback/)).toBeTruthy();
+    expect(screen.getByText(/Use Reload pipeline to try again\. No application has been requested/)).toBeTruthy();
+    const agentOptions = screen.getByLabelText<HTMLSelectElement>("Pipeline agent").options;
+    expect(Array.from(agentOptions, option => option.value)).toEqual([""]); // No owner account or synthetic worker fallback.
+    expect(screen.queryByRole("region", { name: "Pipeline task timeline" })).toBeNull();
   });
-  it("selection changes immediately discard drafts and ignore a late prior-binding operation", async () => {
+  it.each(["profile", "preferences"] as const)("preserves dirty %s edits across a remote revision and never writes them over the newer record", async kind => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await openPanel(); await selectAgent(); clickButton(`Edit ${kind}`);
+      const isProfile = kind === "profile", field = isProfile ? "Full name" : "Pipeline target roles";
+      const save = isProfile ? "Confirm my profile" : "Save pipeline preferences";
+      const consent = () => {
+        fireEvent.click(screen.getByLabelText("I approve this exact resume for applications. No AI rewriting is authorized."));
+        fireEvent.click(screen.getByLabelText("I checked every populated fact and its scope/expiry; these are my factual answers."));
+      };
+      const change = (value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } });
+      const remote = isProfile ? { ...profile, revision: 2, resumeText: "Newer exact resume saved on another device.", facts: { ...profile.facts, name: { ...profile.facts.name, value: "Remote value" } } }
+        : { ...settings, revision: 2, data: { ...settings.data, roles: ["Remote value"], dailyCap: 3 } };
+      const read = isProfile ? state.getProfile : state.getSettings;
+      const write = isProfile ? state.confirmProfile : state.putSettings;
+      const poll = deferred<typeof remote>();
+      read.mockClear().mockResolvedValue(remote).mockReturnValueOnce(poll.promise);
+      // Begin the read before typing: when the response lands the parent must see the current draft, not a stale clean flag.
+      await act(async () => { vi.advanceTimersByTime(15000); });
+      expect(read).toHaveBeenCalledOnce();
+      change("Local unsaved value"); if (isProfile) consent();
+      expect(screen.getByRole("button", { name: save }).matches(":disabled")).toBe(false);
+      await act(async () => poll.resolve(remote));
+      const conflict = isProfile ? /Your profile was changed elsewhere\./ : /Your preferences were changed elsewhere\./;
+      await screen.findByText(conflict);
+      expect(screen.getByLabelText<HTMLInputElement>(field).value).toBe("Local unsaved value");
+      if (isProfile) expect(screen.getByLabelText<HTMLTextAreaElement>("Exact resume text").value).toBe(profile.resumeText);
+      expect(runButton().disabled).toBe(true);
+      await act(async () => clickButton(save));
+      expect(write).not.toHaveBeenCalled();
+
+      await act(async () => clickButton(`Load saved ${kind}`));
+      if (!screen.queryByLabelText(field)) clickButton(`Edit ${kind}`);
+      expect(screen.getByLabelText<HTMLInputElement>(field).value).toBe("Remote value");
+      expect(screen.queryByText(conflict)).toBeNull();
+      expect(runButton().disabled).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+      change("Newly reviewed value"); if (isProfile) consent();
+      clickButton(save);
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      expect(write.mock.calls[0][0]).toMatchObject(isProfile
+        ? { expectedRevision: 2, resumeText: "Newer exact resume saved on another device.", facts: { name: { value: "Newly reviewed value" } } }
+        : { expectedRevision: 2, settings: { roles: ["Newly reviewed value"], dailyCap: 3 } });
+      expect(state.requestRun).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it("keeps preference edits on a cancelled computer switch, but clears them without prompting on revocation", async () => {
+    await openPanel(); await selectAgent(); clickButton("Edit preferences");
+    fireEvent.change(screen.getByLabelText("Pipeline target roles"), { target: { value: "Private binding A role" } });
+    const picker = () => screen.getByLabelText<HTMLSelectElement>("Pipeline agent");
+    fireEvent.change(picker(), { target: { value: AGENT_B } });
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(picker().value).toBe(AGENT_A);
+    expect(screen.queryByRole("button", { name: "Discard and switch computer" })).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>("Pipeline target roles").value).toBe("Private binding A role");
+    expect(runButton().disabled).toBe(true);
+    state.listAgents.mockResolvedValue([{ ...agent(), revokedAt: now }, agent(AGENT_B, "Synthetic laptop B")]);
+    await act(async () => clickButton("Reload pipeline"));
+    await waitFor(() => expect(picker().value).toBe(""));
+    expect(screen.queryByRole("button", { name: "Discard and switch computer" })).toBeNull();
+    expect(screen.queryByDisplayValue("Private binding A role")).toBeNull();
+    expect(runButton().disabled).toBe(true);
+    expect(state.putSettings).not.toHaveBeenCalled(); expect(state.requestRun).not.toHaveBeenCalled();
+  });
+  it("discards a binding's dirty draft only after explicit confirmation and ignores late prior-binding results", async () => {
     const pending = deferred<{ run: PipelineRun; publicFeedAvailable: boolean }>(); state.requestRun.mockReturnValue(pending.promise);
-    await openPanel(); await selectAgent();
+    await openPanel(); await selectAgent(); clickButton("Edit profile");
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "private A binding draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Run my pipeline" }));
-    await waitFor(() => expect(state.requestRun).toHaveBeenCalledOnce());
     fireEvent.change(screen.getByLabelText("Pipeline agent"), { target: { value: AGENT_B } });
-    await waitFor(() => expect((screen.getByLabelText("Full name") as HTMLInputElement).value).toBe("Synthetic A User"));
-    await act(async () => pending.resolve({ run: run(), publicFeedAvailable: true }));
+    const discard = await screen.findByRole("button", { name: "Discard and switch computer" });
+    expect(screen.getByLabelText<HTMLInputElement>("Full name").value).toBe("private A binding draft");
+    expect(runButton().disabled).toBe(true);
+    fireEvent.click(discard);
+    await waitFor(() => expect(runButton().disabled).toBe(false));
+    expect(screen.getByLabelText<HTMLSelectElement>("Pipeline agent").value).toBe(AGENT_B);
+    expect(state.confirmProfile).not.toHaveBeenCalled();
+    clickButton("Edit profile");
+    expect(screen.getByLabelText<HTMLInputElement>("Full name").value).toBe("Synthetic A User");
+    fireEvent.click(runButton());
+    await waitFor(() => expect(state.requestRun.mock.calls).toEqual([[AGENT_B, "review", 10]]));
+    await selectAgent(AGENT_A);
+    await act(async () => pending.resolve({ run: run(AGENT_B, RUN_B), publicFeedAvailable: true }));
     expect(screen.queryByText(/Run queued for your selected agent. Track/)).toBeNull();
     expect(state.clients.some(client => !client.live)).toBe(true);
   });
   it("batched A→B→A clears state and rejects old generation results; sign-out zeroes private content", async () => {
     const pending = deferred<{ run: PipelineRun; publicFeedAvailable: boolean }>(); state.requestRun.mockReturnValue(pending.promise);
     await openPanel(); await selectAgent();
-    fireEvent.change(screen.getByLabelText("Exact resume text"), { target: { value: "PRIVATE PREVIOUS ACCOUNT RESUME" } });
-    fireEvent.click(screen.getByRole("button", { name: "Run my pipeline" }));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(state.requestRun).toHaveBeenCalledOnce());
     act(() => { switchAccount("account-b"); switchAccount("account-a"); });
     await screen.findByRole("button", { name: "Open pipeline controls" });
     expect(screen.queryByLabelText("Exact resume text")).toBeNull();
     await act(async () => pending.resolve({ run: run(), publicFeedAvailable: true }));
+    clickButton("Open pipeline controls");
+    await screen.findByRole("button", { name: "Edit profile" });
     expect(screen.queryByText(/Run queued for your selected agent/)).toBeNull();
+    clickButton("Edit profile");
+    fireEvent.change(screen.getByLabelText("Exact resume text"), { target: { value: "PRIVATE PREVIOUS ACCOUNT RESUME" } });
     act(() => switchAccount(null));
+    expect(screen.queryByLabelText("Exact resume text")).toBeNull();
+    expect(screen.queryByDisplayValue("PRIVATE PREVIOUS ACCOUNT RESUME")).toBeNull();
     expect(screen.getByText(/Sign in to confirm your own profile/)).toBeTruthy(); expect(screen.queryByText(/Synthetic laptop/)).toBeNull();
   });
   it("portal profile approval requires explicit exact account and resume consent before saving scoped facts", async () => {
-    await openPanel();
+    await openPanel(); clickButton("Edit profile");
+    fireEvent.click(screen.getByText("Optional in-place portal profile approval"));
     const expiry = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     fireEvent.change(screen.getByLabelText("naukri approved account identity"), { target: { value: "portal-user@example.invalid" } });
     fireEvent.change(screen.getByLabelText("naukri approval expiry"), { target: { value: expiry } });
@@ -234,7 +442,8 @@ describe("integrated customer pipeline", () => {
     expect(facts["portalProfileApproved:instahyre"]).toBeUndefined();
   });
   it("resume changes invalidate portal/profile approval and oversized text is never truncated", async () => {
-    await openPanel();
+    await openPanel(); clickButton("Edit profile");
+    fireEvent.click(screen.getByText("Optional in-place portal profile approval"));
     const expiry = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     fireEvent.change(screen.getByLabelText("naukri approved account identity"), { target: { value: "portal-user@example.invalid" } });
     fireEvent.change(screen.getByLabelText("naukri approval expiry"), { target: { value: expiry } });

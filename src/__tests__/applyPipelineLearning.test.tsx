@@ -28,8 +28,8 @@ async function open(canRun = true) {
   render(<ApplyPipelinePanel canRun={canRun} />);
   await screen.findByText("Select your local agent");
   fireEvent.click(screen.getByRole("button", { name: "Open pipeline controls" }));
-  await screen.findByRole("button", { name: "Confirm my profile" });
-  fireEvent.change(screen.getByLabelText("Pipeline agent"), { target: { value: bindingId } });
+  // Metadata is already loaded. Select the binding before waiting for its private history.
+  await act(async () => { fireEvent.change(screen.getByLabelText("Pipeline agent"), { target: { value: bindingId } }); });
   return await screen.findByRole("region", { name: "Manual queue and match learning" });
 }
 beforeEach(() => {
@@ -74,18 +74,19 @@ describe("manual queue and preference learning", () => {
     expect(within(queue).getAllByText(`Explicit autonomy grant · ${portal}`)).toHaveLength(201);
     expect(within(queue).getByRole("button", { name: "Grant scoped autonomy" }).hasAttribute("disabled")).toBe(true);
     expect(mocks.backend.mock.calls.map(([request]) => request).some(request => request.p_action === "learning.list" && request.p_args.limit === 200 && request.p_args.offset === 200)).toBe(true);
-    fireEvent.click(revokeGrant);
-    await screen.findByText(/Scoped autonomy grant revoked/);
-    await waitFor(() => expect(within(queue).queryByRole("button", { name: "Revoke autonomy grant" })).toBeNull());
+    await act(async () => { fireEvent.click(revokeGrant); });
+    expect(screen.getByText(/Scoped autonomy grant revoked/, { selector: '[role="status"]' })).toBeTruthy();
+    expect(within(queue).queryByRole("button", { name: "Revoke autonomy grant" })).toBeNull();
     const revokeFeedback = within(queue).getByRole("button", { name: "Revoke match preference" });
-    expect(revokeFeedback.hasAttribute("disabled")).toBe(false); fireEvent.click(revokeFeedback);
-    await screen.findByText(/Match preference revoked/);
+    expect(revokeFeedback.hasAttribute("disabled")).toBe(false);
+    await act(async () => { fireEvent.click(revokeFeedback); });
+    expect(screen.getByText(/Match preference revoked/, { selector: '[role="status"]' })).toBeTruthy();
     expect(mocks.backend.mock.calls.map(([request]) => request).filter(request => request.p_action === "learning.revoke")).toEqual([
       { p_action: "learning.revoke", p_args: { grantId: runId } }, { p_action: "learning.revoke", p_args: { feedbackId: taskId } },
     ]);
     expect(mocks.requestRun).not.toHaveBeenCalled(); expect(mocks.requestCommand).not.toHaveBeenCalled(); expect(mocks.grantMatchAutonomy).not.toHaveBeenCalled();
     expect(mocks.confirmProfile).not.toHaveBeenCalled(); expect(DEFAULT_PIPELINE_SETTINGS.enabled).toBe(false); expect(DEFAULT_PIPELINE_SETTINGS.autoSubmit).toBe(false);
-  }, 15000);
+  }, 60_000); // Two real paginated revocations each refresh all 402 rendered history entries.
   it("retains orphaned/manual/skipped/filtered/review jobs with exact links and factual veto evidence", async () => {
     mocks.listTasks.mockResolvedValue([task, { ...task, id: "filtered", status: "filtered", job: { ...task.job, title: "Filtered role" } }, { ...task, id: "skipped", status: "user_skipped", job: { ...task.job, title: "Skipped role" } }, { ...task, id: "review", status: "waiting_review", job: { ...task.job, title: "Review role" } }]);
     const queue = await open();
@@ -155,6 +156,7 @@ describe("manual queue and preference learning", () => {
     mocks.listLearning.mockRejectedValue(new PipelineError("Match learning is unavailable. Its backend may not be installed."));
     const queue = await open();
     expect(within(queue).getByText(/Match learning is unavailable/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit profile" }));
     expect(screen.getByRole("button", { name: "Confirm my profile" })).toBeTruthy();
     expect(within(queue).getByRole("link", { name: "View exact job" })).toBeTruthy();
     expect(within(queue).getByRole("button", { name: "Open exact job on local agent" }).hasAttribute("disabled")).toBe(true);

@@ -1,5 +1,5 @@
 import { test, expect, signIn } from "./fixtures";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { FixtureBackend } from "./backend";
 
 /* Strict synthetic UI contract coverage only. No real employer, agent, login,
@@ -10,12 +10,16 @@ const RUN_A = "20000000-0000-4000-8000-000000000001", RUN_B = "20000000-0000-400
 const TASK_A = "30000000-0000-4000-8000-000000000001", TASK_A2 = "30000000-0000-4000-8000-000000000003", TASK_B = "30000000-0000-4000-8000-000000000002";
 const QUESTION_A = "40000000-0000-4000-8000-000000000001";
 const defaults = { enabled: true, autoSubmit: false, threshold: 60, dailyCap: 10, weeklyCap: 50, employerDailyCap: 2, timeZone: "UTC", roles: ["TypeScript Engineer"], locations: ["Remote"], countries: ["US"], excludeCompanies: [], requireWorkAuthorization: false, allowSponsorship: true, maxAgeDays: 14, aiConsent: false };
-function seed(backend: FixtureBackend, userId = USER_A, label = "Alpha", online = true) {
-  const now = new Date().toISOString(), binding_id = userId === USER_A ? AGENT_A : AGENT_B, runId = userId === USER_A ? RUN_A : RUN_B;
-  backend.pipelineProfiles.set(userId, { revision: 1, answers_revision: 1, facts: { name: { value: `Synthetic ${label} User`, source: "user", confirmedAt: now }, email: { value: `${label.toLowerCase()}@example.invalid`, source: "user", confirmedAt: now }, skills: { value: ["typescript", "react"], source: "user", confirmedAt: now } }, resume_text: `Synthetic ${label} resume\nVerified TypeScript/React experience. User-approved fixture resume.`, resume_approved: true, confirmed_at: now, updated_at: now });
-  backend.pipelineSettings.set(userId, { revision: 1, data: structuredClone(defaults), updated_at: now });
+function seedAgent(backend: FixtureBackend, userId = USER_A, label = "Alpha", online = true) {
+  const now = new Date().toISOString(), binding_id = userId === USER_A ? AGENT_A : AGENT_B;
   backend.agentBindings.push({ user_id: userId, binding_id, label: `Synthetic ${label} laptop`, created_at: now, last_used_at: null, revoked_at: null });
   backend.pipelineAgents.push({ user_id: userId, binding_id, label: `Synthetic ${label} laptop`, engine_version: online ? "paired-worker/1.0.0" : null, capabilities: online ? ["leased-tasks", "verified-answer-bank", "job-bound-receipts", "human-signin", "session-check"] : [], status: online ? "ready" : null, profile_metadata: {}, heartbeat_at: online ? now : null, revoked_at: null, last_used_at: null });
+  return binding_id;
+}
+function seed(backend: FixtureBackend, userId = USER_A, label = "Alpha", online = true) {
+  const now = new Date().toISOString(), binding_id = seedAgent(backend, userId, label, online), runId = userId === USER_A ? RUN_A : RUN_B;
+  backend.pipelineProfiles.set(userId, { revision: 1, answers_revision: 1, facts: { name: { value: `Synthetic ${label} User`, source: "user", confirmedAt: now }, email: { value: `${label.toLowerCase()}@example.invalid`, source: "user", confirmedAt: now }, skills: { value: ["typescript", "react"], source: "user", confirmedAt: now } }, resume_text: `Synthetic ${label} resume\nVerified TypeScript/React experience. User-approved fixture resume.`, resume_approved: true, confirmed_at: now, updated_at: now });
+  backend.pipelineSettings.set(userId, { revision: 1, data: structuredClone(defaults), updated_at: now });
   backend.pipelineRuns.push({ user_id: userId, id: runId, binding_id, mode: "review", status: "queued", profile_revision: 1, settings_revision: 1, answers_revision: 1, candidate_count: 2, task_count: 2, created_at: now, started_at: null, finished_at: null });
   for (const id of userId === USER_A ? [TASK_A, TASK_A2] : [TASK_B]) backend.pipelineTasks.push({ user_id: userId, id, run_id: runId, target_binding_id: binding_id, job: { jobUrl: `https://employer.example.com/job/${id}`, title: `Synthetic ${label} TypeScript role`, company: "Synthetic Company", description: "Synthetic fixture job", skills: ["typescript"], location: "Remote", country: "US", postedAt: now, portal: "employer.example.com" }, status: userId === USER_A ? "waiting_answer" : "queued", lease_version: 0, lease_until: null, profile_revision: 1, settings_revision: 1, answers_revision: 1, score: 100, reason: "no confirmed answer" });
 }
@@ -27,16 +31,77 @@ async function openPipeline(page: Page, bindingId = AGENT_A) {
   await page.goto("#/jobs");
   const panel = page.getByRole("region", { name: "Application pipeline", exact: true });
   await panel.getByRole("button", { name: "Open pipeline controls", exact: true }).click();
-  await panel.getByLabel("Pipeline agent", { exact: true }).selectOption(bindingId);
+  const agent = panel.getByLabel("Pipeline agent", { exact: true });
+  await expect(agent).toHaveValue("");
+  await agent.selectOption(bindingId);
+  await expect(agent).toHaveValue(bindingId);
   await expect(panel.getByRole("button", { name: "Reload pipeline", exact: true })).toBeEnabled();
-  await expect(panel.getByRole("button", { name: "Confirm my profile", exact: true })).toBeVisible();
   return panel;
 }
 function calls(backend: FixtureBackend, action: string) { return backend.calls.filter(call => call.path === "/rest/v1/rpc/my_apply_pipeline_action" && (call.body as { p_action?: string })?.p_action === action); }
 
+ test("fresh paired user saves a reviewed resume and preferences without starting a run @integration @simulated", async ({ page, backend }, testInfo) => {
+  const capture = async (section: Locator, name: string) => {
+    const path = testInfo.outputPath(`${name}-${testInfo.project.name}.png`);
+    await section.screenshot({ path, animations: "disabled", scale: "css" });
+    await testInfo.attach(name, { path, contentType: "image/png" });
+  };
+  backend.persona = "addon"; seedAgent(backend);
+  await signIn(page); const panel = await openPipeline(page);
+  const run = panel.getByRole("button", { name: "Run my pipeline", exact: true });
+  await expect(run).toBeDisabled();
+  const resume = "Synthetic Reader\nreader@example.invalid\n  Synthetic TypeScript experience.\n";
+  await panel.getByLabel(/Choose a resume file/).setInputFiles({ name: "synthetic-resume.txt", mimeType: "text/plain", buffer: Buffer.from(resume) });
+  await expect(panel.getByLabel("Exact resume text", { exact: true })).toHaveValue(resume);
+  await expect(panel.getByLabel("Full name", { exact: true })).toHaveValue("Synthetic Reader");
+  await expect(panel.getByLabel("Email", { exact: true })).toHaveValue("reader@example.invalid");
+  const approve = panel.getByLabel("I approve this exact resume for applications. No AI rewriting is authorized.", { exact: true });
+  const attest = panel.getByLabel("I checked every populated fact and its scope/expiry; these are my factual answers.", { exact: true });
+  const confirm = panel.getByRole("button", { name: "Confirm my profile", exact: true });
+  await expect(approve).not.toBeChecked(); await expect(attest).not.toBeChecked();
+  const skills = panel.getByLabel(/Verified skills/);
+  await expect(skills).toHaveValue(""); await skills.fill("TypeScript");
+  const availability = panel.locator("summary").filter({ hasText: "Availability and pay" });
+  const notice = panel.getByLabel("Notice period / availability", { exact: true });
+  await expect(notice).toBeHidden();
+  await capture(panel.getByRole("heading", { name: "Review your basics", exact: true }).locator(".."), "profile-basics");
+  await availability.click(); await notice.fill("30 days"); await availability.click();
+
+  await approve.check(); await expect(confirm).toBeDisabled(); await attest.check(); await confirm.click();
+  const expiry = panel.getByLabel("Notice period / availability valid until", { exact: true });
+  await expect(expiry).toBeVisible(); await expect(expiry).toBeFocused();
+  await expect(expiry).toHaveAccessibleDescription(/future expiry/i);
+  await capture(availability.locator(".."), "availability-expiry-error");
+  expect(calls(backend, "profile.confirm")).toHaveLength(0);
+  await expiry.fill("2099-01-01");
+  await expect(approve).not.toBeChecked(); await expect(attest).not.toBeChecked();
+  await approve.check(); await attest.check(); await confirm.click();
+  await expect(panel.getByText(/Profile saved · Resume approved/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Edit profile", exact: true })).toBeVisible();
+  await expect(run).toBeDisabled();
+  expect(backend.pipelineProfiles.get(USER_A)).toMatchObject({ revision: 1, resume_text: resume, resume_approved: true,
+    facts: { name: { value: "Synthetic Reader" }, email: { value: "reader@example.invalid" }, skills: { value: ["TypeScript"] }, noticePeriod: { value: "30 days", validUntil: "2099-01-01T23:59:59.000Z" } } });
+
+  const enable = panel.getByLabel("Enable the application pipeline for my account", { exact: true });
+  await expect(enable).not.toBeChecked(); await enable.check();
+  await expect(panel.getByRole("radio", { name: "Review matches myself", exact: true })).toBeChecked();
+  await panel.getByLabel("Pipeline target roles", { exact: true }).fill("TypeScript Engineer");
+  await panel.getByLabel("Pipeline locations", { exact: true }).fill("Remote");
+  await expect(run).toBeDisabled();
+  expect(calls(backend, "settings.put")).toHaveLength(0);
+  await panel.getByRole("button", { name: "Save pipeline preferences", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Edit preferences", exact: true })).toBeVisible();
+  await expect(run).toBeEnabled(); // Ready is not a run request.
+  expect(backend.pipelineSettings.get(USER_A)).toMatchObject({ revision: 2, data: { enabled: true, autoSubmit: false, aiConsent: false, roles: ["TypeScript Engineer"], locations: ["Remote"] } });
+  expect(backend.writes.filter(write => write.startsWith("pipeline:"))).toEqual(["pipeline:profile.confirm", "pipeline:settings.put"]);
+  expect(calls(backend, "run.request")).toEqual([]);
+  expect(backend.pipelineRuns).toHaveLength(0); expect(backend.pipelineTasks).toHaveLength(0);
+ });
+
  test("paired own run queues offline without checkout or Telegram @integration @simulated", async ({ page, backend }) => {
   backend.persona = "addon"; seed(backend, USER_A, "Alpha", false); seed(backend, USER_B, "Beta");
   await signIn(page); const panel = await openPipeline(page);
+  await panel.getByText("Computer and sign-in tools", { exact: true }).click();
   await expect(panel.getByText(/Worker version: not reported/)).toBeVisible();
   await expect(panel.getByLabel("Pipeline agent", { exact: true }).locator("option").filter({ hasText: "Beta" })).toHaveCount(0);
   await panel.getByRole("button", { name: "Run my pipeline", exact: true }).click();
@@ -77,6 +142,7 @@ function calls(backend: FixtureBackend, action: string) { return backend.calls.f
   await signIn(page); const panel = await openPipeline(page);
   await expect(panel.getByLabel("Answer to Why do you want this particular role?", { exact: true })).toHaveValue("");
   expect(calls(backend, "questions.answer")).toEqual([]);
+  await panel.getByRole("button", { name: "Edit profile", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Confirm my profile", exact: true })).toBeDisabled();
   await panel.getByLabel("I approve this exact resume for applications. No AI rewriting is authorized.", { exact: true }).check();
   await panel.getByLabel("I checked every populated fact and its scope/expiry; these are my factual answers.", { exact: true }).check();
@@ -102,6 +168,7 @@ function calls(backend: FixtureBackend, action: string) { return backend.calls.f
   await page.goto("#/settings"); await page.getByRole("button", { name: "Sign out", exact: true }).click();
   backend.userId = USER_B; backend.persona = "addon"; await signIn(page);
   const beta = await openPipeline(page, AGENT_B);
+  await beta.getByRole("button", { name: "Edit profile", exact: true }).click();
   await expect(beta.getByLabel("Exact resume text", { exact: true })).toHaveValue(/Synthetic Beta resume/);
   await expect(beta.getByText("Synthetic Alpha answer", { exact: true })).toHaveCount(0);
   await expect(beta.getByLabel("Pipeline agent", { exact: true }).locator("option").filter({ hasText: "Alpha" })).toHaveCount(0);
@@ -109,6 +176,7 @@ function calls(backend: FixtureBackend, action: string) { return backend.calls.f
 
  test("signin and check commands keep selected binding and exact portal; missing RPC stays unavailable @integration @simulated", async ({ page, backend }) => {
   backend.persona = "addon"; seed(backend); await signIn(page); const panel = await openPipeline(page);
+  await panel.getByText("Computer and sign-in tools", { exact: true }).click();
   await panel.getByLabel("Selected agent portal", { exact: true }).fill("employer.example.com");
   await panel.getByRole("button", { name: "Sign in on selected agent", exact: true }).click();
   await expect(panel.getByText(/Last command: retry login · queued/)).toBeVisible();

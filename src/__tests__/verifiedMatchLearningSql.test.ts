@@ -25,7 +25,7 @@ const decision = (status = 'eligible_review') => ({ status, similarityKey: key, 
 
 describe('verified learning migration installation', () => {
   it('keeps helper creation and privilege revocation in the migration-owned transaction', () => {
-    const begin = migration.indexOf('\nbegin;\n');
+    const begin = migration.search(/\nbegin;\r?\n/);
     const firstAlter = migration.indexOf('\nalter table public.apply_tasks');
     const finalRevoke = migration.lastIndexOf('revoke all on function');
     const commit = migration.lastIndexOf('\ncommit;');

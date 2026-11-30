@@ -32,7 +32,7 @@ export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
   };
 
   return (
-    <section className="mt-4 rounded-xl border border-line/10 bg-deep/40 p-4" aria-label="Personal agent">
+    <section id="personal-agent-setup" tabIndex={-1} className="mt-4 rounded-xl border border-line/10 bg-deep/40 p-4" aria-label="Personal agent">
       <h4 className="text-[14px] font-bold">🔗 Your personal agent</h4>
       <p className="mt-1 text-[12px] text-fnt">Pair your local runner with this account. It gets a revocable token—not the project service key. Browser sessions and reports stay in its private local directory.</p>
       <div className="mt-3 flex flex-wrap gap-2">
