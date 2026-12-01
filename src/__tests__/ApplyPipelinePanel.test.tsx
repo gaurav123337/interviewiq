@@ -207,7 +207,7 @@ describe("integrated customer pipeline", () => {
     fireEvent.click(screen.getByText("Computer and sign-in tools"));
     expect(screen.getByText(/Worker version: not reported/)).toBeTruthy();
     fireEvent.click(screen.getByText("Manual installation instructions"));
-    expect(screen.getByText("node scripts/apply-pipeline-worker.js")).toBeTruthy();
+    expect(screen.getByText("npm run apply:companion")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Run my pipeline" }));
     await screen.findByText(/Its worker is offline, paused or incompatible; nothing has been submitted/);
     expect(screen.queryByText("Submitted · confirmation observed")).toBeNull();

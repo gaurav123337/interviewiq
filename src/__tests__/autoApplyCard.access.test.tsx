@@ -175,7 +175,7 @@ describe("AutoApplyCard access composition", () => {
       services.personalApplyReady.mockReturnValueOnce(readiness.promise);
       render(<AutoApplyCard locked={false} isAdmin={false} onUpgrade={vi.fn()} />);
 
-      expect(screen.getByText("Auto-apply active")).toBeTruthy();
+      expect(screen.getByText("Auto-apply access enabled")).toBeTruthy();
       expect(screen.queryByRole("button", { name: /Download.*apply-profile\.json/i })).toBeNull();
       expect(screen.queryByRole("button", { name: /Copy.*JSON/i })).toBeNull();
       expect(screen.queryByRole("button", { name: /Instahyre/i })).toBeNull();
@@ -211,7 +211,7 @@ describe("AutoApplyCard access composition", () => {
     cloud.user = null;
     render(<AutoApplyCard locked={false} isAdmin={false} onUpgrade={vi.fn()} />);
 
-    expect(screen.getByText("Auto-apply active")).toBeTruthy();
+    expect(screen.getByText("Auto-apply access enabled")).toBeTruthy();
     expect(services.applyAgent).not.toHaveBeenCalled();
     expect(services.personalApplyReady).not.toHaveBeenCalled();
     expectNoCorePanels();
@@ -225,7 +225,7 @@ describe("AutoApplyCard access composition", () => {
     services.getApplyConfig.mockReturnValueOnce(configReady.promise.then(() => ({ mode: "local", cloud_provider: null, cloud_endpoint: null, updated_at: null })));
     render(<AutoApplyCard locked={true} isAdmin={true} onUpgrade={vi.fn()} />);
 
-    expect(screen.getByText("Auto-apply active")).toBeTruthy();
+    expect(screen.getByText("Auto-apply access enabled")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Run now/i })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Legacy administrator controls" })).toBeTruthy();
     expect(services.applyAgent).toHaveBeenCalledWith({ canPair: true });

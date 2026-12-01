@@ -128,7 +128,7 @@ export function AutoApplyCard({ locked, isAdmin, onUpgrade }: {
             Unknown forms and unanswered required questions stay in your review queue.
           </p>
         </div>
-        <Chip tone={active ? "ok" : "co"}>{active ? "Auto-apply active" : "🔒 Platinum or add-on"}</Chip>
+        <Chip tone={active ? "ok" : "co"}>{active ? "Auto-apply access enabled" : "🔒 Platinum or add-on"}</Chip>
       </div>
 
       {!active ? (

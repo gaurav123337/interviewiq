@@ -42,7 +42,7 @@ for (const persona of ["addon", "complimentary", "platinum"] as const) {
     backend.agentBindings.push({ user_id: USER_B, binding_id: "synthetic-agent-b", label: "Synthetic laptop B", created_at: new Date().toISOString(), last_used_at: null, revoked_at: null });
     await signIn(page);
     await openCore(page);
-    await expect(page.getByText("Auto-apply active", { exact: true })).toBeVisible();
+    await expect(page.getByText("Auto-apply access enabled", { exact: true })).toBeVisible();
     await expectNoAdminControls(page);
     await expect(page.getByText(/No decisions recorded yet/)).toBeVisible();
     await expect(page.getByText(/Nothing here yet — resolve/)).toBeVisible();
@@ -135,7 +135,7 @@ test("redeeming a synthetic gift code unlocks Platinum without checkout @integra
   await page.reload();
   await expect(page.getByText("virtual-tester@example.invalid", { exact: true })).toBeVisible();
   await openCore(page);
-  await expect(page.getByText("Auto-apply active", { exact: true })).toBeVisible();
+  await expect(page.getByText("Auto-apply access enabled", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Personal agent", exact: true }).getByRole("button", { name: "Create pairing code", exact: true })).toBeEnabled();
   await expectNoAdminControls(page);
   await expect(page.getByText(/Nothing learned yet/)).toBeVisible();

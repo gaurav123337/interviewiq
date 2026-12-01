@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { createPairingCode, listAgentBindings, revokeAgentBinding, type ApplyAgentBinding, type PairingCode } from "../../services/applyAgent";
+import { APPLY_AGENT_BINDINGS_CHANGED, createPairingCode, listAgentBindings, revokeAgentBinding, type ApplyAgentBinding, type PairingCode } from "../../services/applyAgent";
+import { checkLocalApplyAgent, type LocalAgentState } from "../../services/applyAgentBridge";
 import { btnDanger, btnGhost, btnPrimary, btnSm, Chip } from "../ui";
 
 export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
@@ -7,8 +8,13 @@ export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
   const [pairing, setPairing] = useState<PairingCode | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async () => {
-    try { setBindings(await listAgentBindings()); }
+  const [local, setLocal] = useState<LocalAgentState | "checking" | null>(null);
+  const onlyRevoked = !!bindings?.length && bindings.every(binding => binding.revoked_at);
+  const refresh = useCallback(async (notify = false) => {
+    try {
+      setBindings(await listAgentBindings());
+      if (notify) window.dispatchEvent(new Event(APPLY_AGENT_BINDINGS_CHANGED));
+    }
     catch (e) { setError(e instanceof Error ? e.message : "Agent service unavailable"); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -26,7 +32,7 @@ export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
   };
   const revoke = async (id: string) => {
     setBusy(true); setError(null);
-    try { await revokeAgentBinding(id); await refresh(); }
+    try { await revokeAgentBinding(id); await refresh(true); }
     catch (e) { setError(e instanceof Error ? e.message : "Revocation failed"); }
     finally { setBusy(false); }
   };
@@ -37,12 +43,18 @@ export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
       <p className="mt-1 text-[12px] text-fnt">Pair your local runner with this account. It gets a revocable token—not the project service key. Browser sessions and reports stay in its private local directory.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button className={btnPrimary + btnSm} disabled={busy || !canPair} onClick={() => void create()}>Create pairing code</button>
-        <button className={btnGhost + btnSm} disabled={busy} onClick={() => void refresh()}>Refresh agents</button>
+        <button className={btnGhost + btnSm} disabled={busy} onClick={() => { setError(null); void refresh(true); }}>Refresh agents</button>
       </div>
+      {canPair && <div className="mt-3 space-y-2 text-[12px]">
+        <p>Install Chromium once with <code>npm run apply:setup</code>, then run <code>npm run apply:companion</code> on the computer that will process jobs.</p>
+        {onlyRevoked ? <p>The old binding stays revoked. To pair again, run <code>npm run apply:companion -- --repair</code> and give it a new one-time code.</p> : <p>If this computer is already paired to this account, restart the companion without a new code.</p>}
+        <button className={btnGhost + btnSm} disabled={local === "checking"} onClick={async () => { setLocal("checking"); setLocal(await checkLocalApplyAgent()); }}>Check this computer</button>
+        {local && <p role="status">{{ checking: "Looking for the companion…", available: "Local companion detected. Refresh agents to check your account pairing and worker status.", incompatible: "Local companion version is incompatible. Update the companion and try again.", unreachable: "Local companion could not be reached. Start it and check your browser’s local-network permission. Your cloud pairing has not changed." }[local]}</p>}
+      </div>}
       {!canPair && <p className="mt-2 text-[12px] text-mut">An active auto-apply grant is required to pair or run. You can still revoke existing agents.</p>}
       {pairing && (
         <div className="mt-3 space-y-2 rounded-lg border border-ok/30 bg-ok/10 p-3 text-[12px]">
-          <p>Run <code>npm run apply:pair</code> locally and paste this single-use code at its prompt:</p>
+          <p>Paste this single-use code into the companion’s terminal prompt, then select <b>Refresh agents</b>:</p>
           <code className="block break-all font-mono font-bold">{pairing.code}</code>
           <p>Expires {new Date(pairing.expires_at).toLocaleTimeString()}. Do not share it or paste it into chat.</p>
           <button className={btnGhost + btnSm} onClick={() => void navigator.clipboard.writeText(pairing.code).catch(() => setError("Clipboard unavailable; select the code to copy."))}>Copy pairing code</button>
@@ -54,6 +66,7 @@ export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
         {bindings?.map(binding => (
           <div key={binding.binding_id} className="flex flex-wrap items-center gap-2 text-[12px]">
             <span className="font-semibold">{binding.label}</span>
+            <span className="text-mut">ID ending in {binding.binding_id.slice(-8)}</span>
             <Chip tone={binding.revoked_at ? "default" : "ok"}>{binding.revoked_at ? "revoked" : "paired"}</Chip>
             <span className="text-mut">{binding.last_used_at ? `Last used ${new Date(binding.last_used_at).toLocaleString()}` : "Not used yet"}</span>
             {!binding.revoked_at && <button className={btnDanger + btnSm} disabled={busy} onClick={() => void revoke(binding.binding_id)}>Revoke agent</button>}

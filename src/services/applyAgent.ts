@@ -1,5 +1,8 @@
 import { getCloudState, getSupabaseClient } from "./cloud";
 
+// Bindings can change outside the pipeline panel, including after CLI pairing.
+export const APPLY_AGENT_BINDINGS_CHANGED = "interviewiq:apply-agent-bindings-changed";
+
 export interface ApplyAgentBinding {
   binding_id: string;
   label: string;

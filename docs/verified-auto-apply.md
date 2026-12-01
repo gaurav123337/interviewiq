@@ -8,20 +8,22 @@ The web app no longer needs Telegram to start that pipeline. Telegram is an opti
 
 ## One-time setup
 
-1. Sign in and pair the local agent with `npm run apply:pair`.
-2. Open Jobs → Verified application pipeline.
+1. On the computer that will process jobs, install the repo dependencies with Node 22. Install Chromium once, then start the companion:
+
+   ```bash
+   npm run apply:setup
+   npm run apply:companion
+   ```
+
+2. Sign in and open **Jobs → Application setup**. If the terminal prompts for a code, create one under **Your personal agent** and paste it into that terminal, not chat. Select **Refresh agents** and choose the paired computer. New pairings store the credential in Windows Credential Manager, macOS Keychain, or Linux Secret Service. Existing local binding files remain readable for compatibility.
 3. Import your **own** saved profile/resume as a draft, or enter facts manually. Review and confirm them; extracted drafts are never automatically verified.
 4. Approve the exact base resume text. The worker does not add experience or skills from a job description.
 5. Set roles, locations/countries, company exclusions, salary/currency rules, matching threshold, application caps and quiet hours. Automation and automatic submission are explicit opt-ins.
-6. Select the intended paired machine. Sign in through its browser when prompted; ordinary Chrome login and another machine's sessions are not assumed.
-7. Start the local worker with Node22:
+6. Sign in through the companion’s browser when prompted. Ordinary Chrome login and another binding’s sessions are not assumed.
 
-```bash
-npm run apply:setup
-npm run apply:agent -- --agent-config "<external-binding-config>"
-```
+**Restarting:** Run `npm run apply:companion` again on an already paired computer; do not generate another code just because the worker was offline. If the website lists that binding as revoked, run `npm run apply:companion -- --repair` and use a fresh code. The new binding has its own browser session. Stop any existing worker for this binding before starting the companion; it does not install autostart or manage an existing scheduled task.
 
-`--once` performs one bounded poll cycle. Without it, the worker polls tasks while the machine is online. This command does not install autostart or an OS scheduled task. A persistent installation/restart is a separate deliberate operation.
+**Troubleshooting:** **Check this computer** probes only a read-only loopback endpoint. Your browser may ask for local-network permission. Denying it does not change pairing or stop an already-running worker. Check **Application setup** for the authenticated worker heartbeat. Manual `npm run apply:pair` and `npm run apply:agent -- --agent-config "<external-binding-config>"` still work; `--once` on the worker performs a single poll cycle.
 
 ## Ask once, with context
 

@@ -22,7 +22,8 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https: http://localhost:*",
+  // Permit only the read-only health path on the companion's six loopback ports.
+  "connect-src 'self' https: http://localhost:* " + Array.from({ length: 6 }, (_, i) => `http://127.0.0.1:${43110 + i}/health`).join(" "),
   "worker-src 'self' blob: https:",
   "frame-src 'self' https://checkout.razorpay.com https://api.razorpay.com",
   "object-src 'none'",

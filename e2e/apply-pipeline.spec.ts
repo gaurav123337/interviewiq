@@ -1,6 +1,10 @@
 import { test, expect, signIn } from "./fixtures";
 import type { Locator, Page } from "@playwright/test";
 import type { FixtureBackend } from "./backend";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { startApplyAgentServer } from "../scripts/apply-agent-server.js";
 
 /* Strict synthetic UI contract coverage only. No real employer, agent, login,
    Supabase migration, RLS proof or live application is involved. */
@@ -97,6 +101,66 @@ function calls(backend: FixtureBackend, action: string) { return backend.calls.f
   expect(calls(backend, "run.request")).toEqual([]);
   expect(backend.pipelineRuns).toHaveLength(0); expect(backend.pipelineTasks).toHaveLength(0);
  });
+
+test("a revoked computer needs a new pairing, but restarting an offline binding does not @integration @simulated", async ({ page, backend }) => {
+  backend.persona = "addon";
+  seed(backend, USER_A, "Old", false);
+  backend.agentBindings[0].revoked_at = new Date().toISOString();
+  backend.pipelineAgents[0].revoked_at = backend.agentBindings[0].revoked_at;
+  await signIn(page);
+  await page.goto("#/jobs");
+  const pipeline = page.getByRole("region", { name: "Application pipeline", exact: true });
+  await pipeline.getByRole("button", { name: "Open pipeline controls", exact: true }).click();
+  await expect(pipeline.getByText("Previous computer pairing revoked", { exact: true })).toBeVisible();
+  const run = pipeline.getByRole("button", { name: "Run my pipeline", exact: true });
+  await expect(run).toBeDisabled();
+  await pipeline.getByRole("button", { name: "Pair this computer again", exact: true }).click();
+  const pairing = page.getByRole("region", { name: "Personal agent", exact: true });
+  await expect(pairing).toBeFocused();
+  await expect(pairing.getByText("npm run apply:companion -- --repair", { exact: true })).toBeVisible();
+
+  // Simulate a successful local exchange; the old binding stays revoked.
+  backend.agentBindings.push({ ...backend.agentBindings[0], binding_id: AGENT_B, label: "New computer", revoked_at: null });
+  backend.pipelineAgents.push({ ...backend.pipelineAgents[0], binding_id: AGENT_B, label: "New computer", revoked_at: null });
+  await pairing.getByRole("button", { name: "Refresh agents", exact: true }).click();
+  const select = pipeline.getByLabel("Pipeline agent", { exact: true });
+  await expect(select.locator("option").filter({ hasText: "Old" })).toHaveCount(0);
+  await select.selectOption(AGENT_B);
+  await expect(pipeline.getByText(/Start the companion on that computer without creating a new pairing code/)).toBeVisible();
+  await expect(run).toBeEnabled();
+  expect(backend.pairingCodes).toHaveLength(0);
+  expect(calls(backend, "run.request")).toHaveLength(0);
+});
+
+test("detects a real local companion without changing account pairing @integration @simulated", async ({ page, backend, baseURL }) => {
+  backend.persona = "addon";
+  const dataRoot = await mkdtemp(path.join(os.tmpdir(), "iq-browser-companion-"));
+  try {
+    const companion = await startApplyAgentServer({ dataRoot, ports: [43110, 43111, 43112, 43113, 43114, 43115], origins: [new URL(baseURL!).origin] });
+    try {
+      // Forward only this test's health request. The browser proxy stays deny-by-default.
+      const healthURL = `http://127.0.0.1:${companion.port}/health`;
+      await page.route(/^http:\/\/127\.0\.0\.1:4311[0-5]\/health$/, async route => {
+        if (route.request().url() !== healthURL || route.request().method() !== "GET") return route.abort("addressunreachable");
+        const response = await fetch(healthURL, { headers: { Origin: new URL(baseURL!).origin }, redirect: "error" });
+        await route.fulfill({ status: response.status, contentType: response.headers.get("Content-Type") ?? undefined,
+          headers: { "access-control-allow-origin": response.headers.get("Access-Control-Allow-Origin") ?? "" }, body: await response.text() });
+      });
+      await signIn(page);
+      await page.goto("#/jobs");
+      const agent = page.getByRole("region", { name: "Personal agent", exact: true });
+      const check = agent.getByRole("button", { name: "Check this computer", exact: true });
+      await check.click();
+      await expect(agent.getByRole("status")).toContainText("Local companion detected");
+      await companion.close();
+      await page.route(healthURL, route => route.abort("addressunreachable"));
+      await check.click();
+      await expect(agent.getByRole("status")).toContainText("Your cloud pairing has not changed");
+      expect(backend.pairingCodes).toHaveLength(0);
+      expect(calls(backend, "run.request")).toHaveLength(0);
+    } finally { await companion.close(); }
+  } finally { await rm(dataRoot, { recursive: true, force: true }); }
+});
 
  test("paired own run queues offline without checkout or Telegram @integration @simulated", async ({ page, backend }) => {
   backend.persona = "addon"; seed(backend, USER_A, "Alpha", false); seed(backend, USER_B, "Beta");

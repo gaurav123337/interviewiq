@@ -2,10 +2,11 @@
    Paired mode is the default and fails closed on a missing/malformed external
    binding config. Legacy service-role behavior requires an explicit opt-in. */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readVaultConfig } from "./apply-agent-vault.js";
 import {
   applyAgentConfigPath,
   createApplyAgentContext,
@@ -88,11 +89,11 @@ function readConfig(configPath) {
   try {
     parsed = JSON.parse(readFileSync(configPath, "utf8"));
   } catch (error) {
-    if (!existsSync(configPath)) throw new Error(`Apply-agent config not found: ${configPath}`);
+    if (error?.code === 'ENOENT') throw Object.assign(new Error(`Apply-agent config not found: ${configPath}`), { code: 'APPLY_AGENT_UNPAIRED' });
     if (error instanceof SyntaxError) throw new Error(`Apply-agent config is not valid JSON: ${configPath}`);
     throw new Error(`Apply-agent config could not be read: ${configPath}`);
   }
-  return parsed;
+  return parsed?.vault === 'os' ? readVaultConfig(parsed) : parsed;
 }
 
 export function getApplyAgentRuntimeContext(options) {

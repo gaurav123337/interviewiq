@@ -155,7 +155,7 @@ After applying `supabase/migrations/20261113_complimentary_grants.sql`, administ
 
 ### Paired local auto-apply agent
 
-The new paired core requires the staged tenant/binding migrations and `apply-agent` Edge Function before use. In Job Match, create a pairing code and run `npm run apply:pair` locally; paste the code into its prompt, not chat. The revocable credential is stored outside the repository. Run an individual supported board or `--all` with the exported profile.
+The paired pipeline requires the tenant/binding migrations and `apply-agent` Edge Function. On the computer that will process jobs, run `npm run apply:setup` once, then `npm run apply:companion`. If it asks for a code, create one under **Jobs → Your personal agent** and paste it into the terminal, not chat. New device credentials are stored in the OS credential store. Restarting a paired worker does not require a fresh code. See [setup and recovery](docs/verified-auto-apply.md#one-time-setup).
 
 This first paired release uses **deterministic resume templates**. AI tailoring, automatic discovery, watch/listen/session supervisors, server credentials, and remote Run-now controls are not enabled for customer agents. The existing owner-only engine requires explicit `--legacy-owner` during the expansion phase. Results, reviews, variants, learning and notifications are user-scoped; administrators see activity summaries rather than private application content.
 

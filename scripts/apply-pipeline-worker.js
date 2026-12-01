@@ -8,7 +8,7 @@ import { createTelegramSender, formatJobNotification, formatRunNotification } fr
 import { createPortalBrowser } from './apply-portal-adapters.js';
 import { createPipelineWorker, PIPELINE_ENGINE_VERSION } from './apply-pipeline-worker-lib.js';
 
-export async function main(argv = process.argv, env = process.env) {
+export async function main(argv = process.argv, env = process.env, onState) {
   const runtime = getApplyAgentRuntimeContext({ argv, env });
   if (runtime.mode !== 'paired') throw new Error('The pipeline worker requires a paired agent binding');
   if (argv.includes('--url') || argv.includes('--profile') || argv.includes('--legacy-data-root')) throw new Error('Worker jobs/profile must come from the authenticated pipeline');
@@ -16,7 +16,10 @@ export async function main(argv = process.argv, env = process.env) {
   const fixtureOrigin = synthetic ? env.INTERVIEWIQ_APPLY_FIXTURE_ORIGIN : undefined;
   if (env.INTERVIEWIQ_APPLY_FIXTURE_ORIGIN && !synthetic) throw new Error('Fixture origin requires synthetic mode');
   const endpoint = new URL(runtime.endpoint);
-  if (endpoint.protocol === 'http:' && !synthetic) throw new Error('Production worker requires an HTTPS backend endpoint');
+  if (synthetic && (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || fixtureOrigin !== endpoint.origin)) {
+    throw new Error('Synthetic worker requires a loopback fixture with the same backend and browser origin');
+  }
+  if (endpoint.protocol !== 'https:' && !synthetic) throw new Error('Production worker requires an HTTPS backend endpoint');
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
@@ -35,7 +38,7 @@ export async function main(argv = process.argv, env = process.env) {
   const notifySummary = sender ? batch => sender.send(options => formatRunNotification(batch, options), undefined, { summary: true }) : undefined;
   const worker = createPipelineWorker({ runtime, action, browser, signal: controller.signal, discover, notify, notifySummary,
     pollMs: synthetic ? 50 : 5000,
-    onState: event => console.log(JSON.stringify(event)) });
+    onState: event => { console.log(JSON.stringify(event)); onState?.(event); } });
   const maxCycles = argv.includes('--once') ? 1 : synthetic ? Number(env.INTERVIEWIQ_APPLY_FIXTURE_CYCLES || 100) : Infinity;
   try { return await worker.run({ maxCycles }); }
   finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }

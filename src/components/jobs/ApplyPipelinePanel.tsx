@@ -2,6 +2,7 @@
    Every async operation is fenced by account generation and selected binding. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCloudState, subscribeCloud } from "../../services/cloud";
+import { APPLY_AGENT_BINDINGS_CHANGED } from "../../services/applyAgent";
 import { agentReadiness, createPipelineClient, pipelineErrorMessage, type PipelineAnswer, type PipelineAgent, type PipelineBoard, type PipelineClient, type PipelineCommand, type PipelineCommandType, type PipelineLearning, type PipelineProfile, type PipelineQuestion, type PipelineRun, type PipelineSession, type PipelineSettingsRecord, type PipelineTask, type PipelineTaskStatus, type VerifiedFact } from "../../services/applyPipeline";
 import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "../ui";
 import { PipelineProfileForm } from "./PipelineProfileForm";
@@ -66,6 +67,8 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
   access.current = canRun;
   const current = (version: number) => alive.current && generation.current === version && getCloudState().user?.id === userId;
   const selectedAgent = snapshot?.agents.find(agent => agent.bindingId === bindingId && !agent.revokedAt);
+  const hasPairedComputer = snapshot?.agents.some(agent => !agent.revokedAt) ?? false;
+  const pairingRevoked = !hasPairedComputer && !!snapshot?.agents.some(agent => agent.revokedAt);
   const readiness = selectedAgent ? agentReadiness(selectedAgent) : null;
   const tasks = snapshot?.tasks.filter(task => task.bindingId === bindingId) ?? [];
   const runs = snapshot?.runs.filter(run => run.bindingId === bindingId) ?? [];
@@ -155,6 +158,11 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
     return () => clearInterval(timer);
   }, [open, bindingId]);
   useEffect(() => {
+    const refreshBindings = () => { void reload(open); };
+    window.addEventListener(APPLY_AGENT_BINDINGS_CHANGED, refreshBindings);
+    return () => window.removeEventListener(APPLY_AGENT_BINDINGS_CHANGED, refreshBindings);
+  });
+  useEffect(() => {
     if (!canRun) { setCommand(null); setMessage(null); }
   }, [canRun]);
 
@@ -213,10 +221,10 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
   function goToNextStep() {
     if (nextStep === 'profile') setEditingProfile(true);
     if (nextStep === 'preferences') setEditingSettings(true);
-    const target = nextStep === 'computer' && !snapshot?.agents.some(a => !a.revokedAt) ? 'personal-agent-setup' : `pipeline-${nextStep}`;
+    const target = nextStep === 'computer' && !hasPairedComputer ? 'personal-agent-setup' : `pipeline-${nextStep}`;
     requestAnimationFrame(() => document.getElementById(target)?.focus());
   }
-  const status = !snapshot ? (error ? 'Status unavailable' : 'Checking your setup…') : !snapshot.agents.some(agent => !agent.revokedAt) ? 'No computer paired yet' : readiness?.label ?? 'Select your local agent';
+  const status = !snapshot ? (error ? 'Status unavailable' : 'Checking your setup…') : !hasPairedComputer ? (pairingRevoked ? 'Previous computer pairing revoked' : 'No computer paired yet') : readiness?.label ?? 'Select your local agent';
   return <section className={`${cardCls} mt-5 overflow-hidden`} aria-label="Application pipeline">
     <div className="flex flex-wrap items-center justify-between gap-2 p-5">
       <div><h3 className="text-lg font-bold">Application setup</h3><p className="mt-1 text-sm text-fnt">Choose a computer, review your resume, then set your preferences. Saving adds your details to your account. It does not submit a job application.</p></div>
@@ -235,7 +243,7 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
           <li><b>3. Preferences</b><br />{settingsDirty ? 'Unsaved changes' : snapshot.settings.data.enabled ? 'Enabled' : 'Not enabled'}</li>
         </ol>
         {nextStep !== 'run' && canRun && <button type="button" className={btnPrimary + ' mt-3'} onClick={goToNextStep}>
-          {nextStep === 'computer' ? snapshot.agents.some(a => !a.revokedAt) ? 'Choose your computer' : 'Pair your computer' : nextStep === 'profile' ? 'Review your resume and profile' : 'Choose job preferences'}
+          {nextStep === 'computer' ? hasPairedComputer ? 'Choose your computer' : pairingRevoked ? 'Pair this computer again' : 'Pair your computer' : nextStep === 'profile' ? 'Review your resume and profile' : 'Choose job preferences'}
         </button>}
       </section>}
       <div className="flex flex-wrap items-end gap-2">
@@ -282,12 +290,12 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
           <button type="button" className={btnDanger + btnSm} disabled={busy || !snapshot.settings.data.enabled} onClick={() => void operation(client => client.putSettings({ expectedRevision: snapshot.settings.revision, settings: { ...snapshot.settings.data, enabled: false, autoSubmit: false } }), () => "Pipeline disabled. Future cycles are stopped; ambiguous past submission attempts remain unverified.", true)}>Turn pipeline off</button>
           <button type="button" className={btnDanger + btnSm} disabled={busy || !selectedAgent} onClick={() => void sendCommand("pause")}>Pause selected agent</button>
           <button type="button" className={btnGhost + btnSm} disabled={busy || !canRun || !selectedAgent} onClick={() => void sendCommand("resume")}>Resume selected agent</button>
-          <p className="w-full text-sm text-fnt">{dirty ? 'Save or discard your changes before starting a run.' : stale ? 'Reload the pipeline to check your current settings before starting a run.' : !runnable ? 'Finish the setup checklist before starting a run.' : snapshot.settings.data.autoSubmit ? 'Saved mode: auto-submit eligible matches with your current permission. Jobs that need your input wait for review.' : 'Saved mode: review only. No automatic submissions.'} {selectedAgent && !readiness?.ready && 'This computer is offline or not ready. A requested run will stay in the queue.'}</p>
+          <p className="w-full text-sm text-fnt">{dirty ? 'Save or discard your changes before starting a run.' : stale ? 'Reload the pipeline to check your current settings before starting a run.' : !runnable ? 'Finish the setup checklist before starting a run.' : snapshot.settings.data.autoSubmit ? 'Saved mode: auto-submit eligible matches with your current permission. Jobs that need your input wait for review.' : 'Saved mode: review only. No automatic submissions.'} {selectedAgent && !readiness?.ready && ' A requested run will stay in the queue.'} {selectedAgent && !readiness?.online && 'Start the companion on that computer without creating a new pairing code.'}</p>
         </div>
         <details className="rounded-xl border border-line/10 p-4"><summary className="cursor-pointer font-semibold">Computer and sign-in tools</summary>
           <p className="my-2 text-sm text-fnt">Telegram is optional. Keep the paired computer online when you want it to process jobs.</p>
           <p className="text-xs text-mut">{selectedAgent ? `Worker version: ${selectedAgent.engineVersion ?? 'not reported'} · Last heartbeat: ${selectedAgent.heartbeatAt ? new Date(selectedAgent.heartbeatAt).toLocaleString() : 'never'}.` : 'No computer selected.'}</p>
-          <details className="my-2 text-sm"><summary className="cursor-pointer">Manual installation instructions</summary><p>On the computer that will process jobs, run <code>npm run apply:setup</code>, pair with <code>npm run apply:pair</code>, then start <code>node scripts/apply-pipeline-worker.js</code>. Do not share your pairing code.</p></details>
+          <details className="my-2 text-sm"><summary className="cursor-pointer">Manual installation instructions</summary><p>Install Chromium once with <code>npm run apply:setup</code>, then start <code>npm run apply:companion</code> on the computer that will process jobs. Only create a pairing code when the companion asks for one.</p></details>
         <section aria-label="Selected agent sessions" className="mt-3">
           <h4 className="text-[14px] font-bold">Sign-in and session checks · selected agent only</h4>
           <p className="mt-1 text-[11px] text-mut">Passwords, cookies and binding secrets never appear here. Sign in in the local browser yourself; session metadata is observed by that same agent, not by this web browser.</p>

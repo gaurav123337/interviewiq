@@ -1,6 +1,6 @@
 /* Pure identity/config/path decisions for the paired auto-apply agent.
-   The resulting binding.json contains only endpoint + bearer token. Candidate
-   profile data belongs elsewhere and is deliberately rejected here. */
+   The in-memory config holds a device bearer credential. New binding files
+   contain a vault reference instead; legacy files have the old config shape. */
 
 import { Buffer } from "node:buffer";
 import path from "node:path";
