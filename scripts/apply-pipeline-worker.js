@@ -8,7 +8,7 @@ import { createTelegramSender, formatJobNotification, formatRunNotification } fr
 import { createPortalBrowser } from './apply-portal-adapters.js';
 import { createPipelineWorker, PIPELINE_ENGINE_VERSION } from './apply-pipeline-worker-lib.js';
 
-export async function main(argv = process.argv, env = process.env, onState) {
+export async function main(argv = process.argv, env = process.env, onState, shutdown) {
   const runtime = getApplyAgentRuntimeContext({ argv, env });
   if (runtime.mode !== 'paired') throw new Error('The pipeline worker requires a paired agent binding');
   if (argv.includes('--url') || argv.includes('--profile') || argv.includes('--legacy-data-root')) throw new Error('Worker jobs/profile must come from the authenticated pipeline');
@@ -36,7 +36,8 @@ export async function main(argv = process.argv, env = process.env, onState) {
     result: event.status === 'submitted' ? 'submitted' : event.status === 'failed' ? 'error' : 'needs_review',
     detail: 'Recorded paired task result; submission confirmation is required' }, options)) : undefined;
   const notifySummary = sender ? batch => sender.send(options => formatRunNotification(batch, options), undefined, { summary: true }) : undefined;
-  const worker = createPipelineWorker({ runtime, action, browser, signal: controller.signal, discover, notify, notifySummary,
+  const signal = shutdown ? AbortSignal.any([shutdown, controller.signal]) : controller.signal;
+  const worker = createPipelineWorker({ runtime, action, browser, signal, discover, notify, notifySummary,
     pollMs: synthetic ? 50 : 5000,
     onState: event => { console.log(JSON.stringify(event)); onState?.(event); } });
   const maxCycles = argv.includes('--once') ? 1 : synthetic ? Number(env.INTERVIEWIQ_APPLY_FIXTURE_CYCLES || 100) : Infinity;

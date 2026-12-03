@@ -62,4 +62,6 @@ const learning = read("migrations/20261121000000_verified_match_learning.sql");
 execute(database, learning);
 execute(database, learning);
 execute(database, read("tests/verified-match-learning.sql"));
+execute(database, read("migrations/20261202040125_apply_companion_setup.sql"));
+execute(database, read("tests/apply-companion-setup.sql"));
 console.log(`Verified match learning replay and current wrapper contracts passed in ${database}; retained for inspection.`);

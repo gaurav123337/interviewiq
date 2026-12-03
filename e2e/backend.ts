@@ -33,6 +33,7 @@ export class FixtureBackend {
   readonly memoryStats: OwnedRow[] = [];
   readonly skillStrikes: OwnedRow[] = [];
   readonly agentBindings: OwnedRow[] = [];
+  readonly companionSetups = new Map<string, { label: string; owner: string | null; paired: boolean }>();
   readonly pipelineProfiles = new Map<string, Record<string, any>>();
   readonly pipelineSettings = new Map<string, Record<string, any>>();
   readonly pipelineAnswers: OwnedRow[] = [];
@@ -410,6 +411,16 @@ export class FixtureBackend {
       if (!this.signedIn) return denied();
       const keys = Object.keys(body);
       if (body.operation === "bindings.list" && keys.length === 1) return json({ ok: true, bindings: this.ownRows(this.agentBindings) });
+      if ((body.operation === "setup.view" || body.operation === "setup.approve") && keys.length === 2 && typeof body.id === "string") {
+        const setup = this.companionSetups.get(body.id);
+        if (!setup || (setup.owner && setup.owner !== this.userId) || !this.entitlement().auto_apply) return json({ ok: false }, 404);
+        if (body.operation === "setup.approve") {
+          setup.owner = this.userId;
+          this.writes.push("setup.approve");
+          return json({ ok: true, setup: { approved: true } });
+        }
+        return json({ ok: true, setup: { label: setup.label, repair: false, approved: setup.owner !== null, paired: setup.paired } });
+      }
       if (body.operation === "pair.create" && keys.length === 1) {
         if (!this.entitlement().auto_apply && this.persona !== "admin") return json({ ok: false, error: "Auto-apply access required" }, 403);
         const sequence = this.pairingCodes.length + 1;

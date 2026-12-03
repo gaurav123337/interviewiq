@@ -129,6 +129,8 @@ jobs:
       # build BEFORE test so the offline-readiness suite (service-worker precache
       # vs built assets) runs against the real dist/ artifact
       - run: npm run build
+        env:
+          VITE_APPLY_WINDOWS_INSTALLER_URL: ${{ vars.APPLY_WINDOWS_INSTALLER_URL }}
       # the unit/integration suite is a HARD gate — a failure stops the deploy.
       # (This was previously `npm test || echo …`, i.e. non-blocking, so real
       # regressions could ship green-looking; the suite is green now and CI keeps

@@ -32,7 +32,7 @@ import {
 import { validatePipelineActionRequest } from "../_shared/applyPipeline.ts";
 
 const JSON_HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store" };
-const BROWSER_OPERATIONS = new Set(["pair.create", "bindings.list", "bindings.revoke"]);
+const BROWSER_OPERATIONS = new Set(["pair.create", "bindings.list", "bindings.revoke", "setup.view", "setup.approve"]);
 const CONTROL_LIMIT = makeLimiter(30, 60_000);
 const EXCHANGE_LIMIT = makeLimiter(10, 15 * 60_000);
 const ACTION_LIMIT = makeLimiter(120, 60_000);
@@ -123,6 +123,16 @@ async function handleBrowserOperation(
   const limiterKey = `${caller.uid}:${clientKey(req)}`;
   if (!CONTROL_LIMIT(limiterKey) || !(await durableRateLimit(client, "signed_control", limiterKey, 60, 60))) {
     return json(429, { ok: false, error: "rate_limited" }, headers);
+  }
+
+  if (body.operation === "setup.view" || body.operation === "setup.approve") {
+    if (typeof body.id !== "string" || !UUID_RE.test(body.id)) return json(400, { ok: false, error: "invalid_setup_id" }, headers);
+    const { data, error } = await rpc(client, "service_apply_companion_setup", {
+      p_step: body.operation === "setup.view" ? "view" : "approve", p_id: body.id, p_user: caller.uid,
+    });
+    if (error) return json(503, { ok: false, error: "companion_setup_unavailable" }, headers);
+    if (!data) return json(404, { ok: false, error: "setup_ineligible_or_expired" }, headers);
+    return json(200, { ok: true, setup: data }, headers);
   }
 
   if (body.operation === "pair.create") {
@@ -275,6 +285,33 @@ async function handlePipelineAction(req: Request, body: Record<string, unknown>,
   return json(200, { ok: true, action: validated.action, data });
 }
 
+async function handleSetupNative(req: Request, body: Record<string, unknown>, client: RpcClient): Promise<Response> {
+  if (req.headers.has("origin")) return json(403, { ok: false, error: "browser_origin_forbidden" });
+  const begin = body.operation === "setup.begin";
+  const ip = clientKey(req, "companion-setup");
+  if (begin ? !EXCHANGE_LIMIT(`setup:${ip}`) || !(await durableRateLimit(client, "pair_exchange", `setup:${ip}`, 10, 900))
+    : !ACTION_LIMIT(`setup:${ip}`) || !(await durableRateLimit(client, "agent_action", `setup:${ip}`, 120, 60))) {
+    return json(429, { ok: false, error: "rate_limited" });
+  }
+  const args: Record<string, unknown> = {};
+  if (begin) {
+    if (typeof body.bindingId !== "string" || !UUID_RE.test(body.bindingId) || typeof body.hash !== "string" || !/^[0-9a-f]{64}$/.test(body.hash) ||
+      (body.replaces != null && (typeof body.replaces !== "string" || !UUID_RE.test(body.replaces) || body.replaces.toLowerCase() === body.bindingId.toLowerCase()))) {
+      return json(400, { ok: false, error: "invalid_setup_request" });
+    }
+    Object.assign(args, { p_step: "begin", p_binding: body.bindingId, p_hash: body.hash,
+      p_label: typeof body.label === "string" ? body.label.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 80) : "Windows PC", p_replaces: body.replaces ?? null });
+  } else {
+    const token = parseBindingToken(bearer(req));
+    if (!token || typeof body.id !== "string" || !UUID_RE.test(body.id)) return json(400, { ok: false, error: "invalid_setup_proof" });
+    Object.assign(args, { p_step: "finish", p_id: body.id, p_binding: token.bindingId, p_hash: await sha256Hex(token.secret) });
+  }
+  const { data, error } = await rpc(client, "service_apply_companion_setup", args);
+  if (error) return json(503, { ok: false, error: "companion_setup_unavailable" });
+  if (!data) return json(404, { ok: false, error: "setup_ineligible_or_expired" });
+  return json(begin ? 201 : 200, { ok: true, setup: data });
+}
+
 export async function handleApplyAgent(
   req: Request,
   clientFactory: () => AuthClient = () => serviceClient() as unknown as AuthClient,
@@ -298,6 +335,7 @@ export async function handleApplyAgent(
   try {
     const client = clientFactory();
     if (BROWSER_OPERATIONS.has(operation)) return await handleBrowserOperation(req, body, client);
+    if (operation === "setup.begin" || operation === "setup.finish") return await handleSetupNative(req, body, client);
     if (operation === "pair.exchange") return await handleExchange(req, body, client);
     if (operation === "agent.action") return await handleAgentAction(req, body, client);
     if (operation === "pipeline.action") return await handlePipelineAction(req, body, client);

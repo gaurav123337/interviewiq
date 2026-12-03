@@ -8,6 +8,16 @@ The web app no longer needs Telegram to start that pipeline. Telegram is an opti
 
 ## One-time setup
 
+In **Jobs → Your personal agent**, select **Set up on Windows** and open the installer. It installs a background companion, including Node and Chromium, for the current Windows account. No Git, npm, administrator access, or terminal commands are needed. The companion opens InterviewIQ in the default browser. Sign in to the account that should own the device, check that the code matches the Windows window, and select **Connect and start companion**. There is no code to copy or paste. If sign-in takes you away from Jobs, return to the approval tab before the request expires.
+
+The companion stores the device token in Windows Credential Manager. Installing or pairing a device does not authorize a job application. Use **Start → InterviewIQ Companion** for later starts, or opt in to starting it at Windows sign-in during installation. The notification-area icon lets you stop it without revoking the pairing. For a revoked binding, stop the previous worker and open **InterviewIQ Companion (Repair)**; the approved replacement starts with fresh portal sessions.
+
+**Release:** The **Build Windows Companion** workflow builds and smoke-tests an unsigned Windows x64 test installer. Before public distribution, confirm the installer compiler and bundled runtime/browser redistribution terms, sign the build, and publish `InterviewIQ-Companion-Windows-x64.exe` under a versioned `apply-companion-vX.Y.Z` GitHub release. Roll out the `apply_companion_setup` migration and `apply-agent` Edge Function before setting the Actions variable `APPLY_WINDOWS_INSTALLER_URL` and releasing the SPA. The web app hides the installer button until a matching release URL is configured.
+
+## Manual fallback and application preferences
+
+The following commands are for developers and systems without the Windows installer.
+
 1. On the computer that will process jobs, install the repo dependencies with Node 22. Install Chromium once, then start the companion:
 
    ```bash

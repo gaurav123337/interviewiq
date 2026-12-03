@@ -132,6 +132,27 @@ test("a revoked computer needs a new pairing, but restarting an offline binding 
   expect(calls(backend, "run.request")).toHaveLength(0);
 });
 
+test("browser approval pairs the companion without copying a code or starting a run", async ({ page, backend }) => {
+  backend.persona = "addon";
+  const id = "3e3718ea-c2c9-4717-801a-70bc0aefdb64";
+  backend.companionSetups.set(id, { label: "Setup Fixture PC", owner: null, paired: false });
+  await signIn(page);
+  await page.goto(`#/jobs?companionSetup=${id}`);
+  const approve = page.getByRole("button", { name: "Connect and start companion" });
+  await expect(page.getByText(/Setup Fixture PC/)).toBeVisible();
+  await expect(approve).toBeDisabled();
+  expect(backend.writes).not.toContain("setup.approve");
+  await page.getByLabel("The code matches the Windows setup window.").check();
+  await approve.click();
+  await expect(page.getByText(/Approved. Waiting for the companion/)).toBeVisible();
+  expect(backend.companionSetups.get(id)?.owner).toBe(backend.userId);
+  backend.companionSetups.get(id)!.paired = true;
+  await expect(page.getByText(/Checking for the worker’s first heartbeat/)).toBeVisible({ timeout: 12_000 });
+  expect(backend.writes).not.toContain("pair.create");
+  expect(backend.pipelineRuns).toHaveLength(0);
+  expect(backend.pipelineTasks).toHaveLength(0);
+});
+
 test("detects a real local companion without changing account pairing @integration @simulated", async ({ page, backend, baseURL }) => {
   backend.persona = "addon";
   const dataRoot = await mkdtemp(path.join(os.tmpdir(), "iq-browser-companion-"));

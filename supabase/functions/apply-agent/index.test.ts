@@ -28,6 +28,24 @@ const request = (body: unknown, token = "synthetic-user-jwt", origin?: string) =
   body: JSON.stringify(body),
 });
 
+Deno.test("Windows setup separates native proof from authenticated browser approval", async () => {
+  const owner = crypto.randomUUID();
+  const f = fixture(owner);
+  const origin = "https://job-assist.wasmer.app";
+  const id = crypto.randomUUID();
+  const proof = generateBindingCredential();
+  const apply = (body: unknown, token: string, clientOrigin?: string) => handleApplyAgent(request(body, token, clientOrigin), () => f.client);
+  assertEquals((await apply({ operation: "setup.finish", id }, proof.token, origin)).status, 403);
+  assertEquals((await apply({ operation: "setup.approve", id }, "user-token", "https://elsewhere.example")).status, 403);
+  // A missing fixture row still exercises the actual Edge dispatch boundary.
+  assertEquals((await apply({ operation: "setup.approve", id, owner: crypto.randomUUID() }, "user-token", origin)).status, 404);
+  assertEquals((await apply({ operation: "setup.finish", id }, proof.token)).status, 404);
+  assertEquals(f.calls.filter(call => call.name === "service_apply_companion_setup").map(call => call.args), [
+    { p_step: "approve", p_id: id, p_user: owner },
+    { p_step: "finish", p_id: id, p_binding: proof.bindingId, p_hash: await sha256Hex(proof.secret) },
+  ]);
+});
+
 Deno.test("paired handler derives owner and uses only transactional binding dispatcher", async () => {
   const f = fixture();
   const credential = generateBindingCredential();
