@@ -12,7 +12,7 @@ declare
   b constant uuid := '0b111111-1111-4111-8111-111111111111';
   device constant uuid := 'd1111111-1111-4111-8111-111111111111';
   replacement constant uuid := 'd2222222-2222-4222-8222-222222222222';
-  hash constant text := repeat('a',64);
+  hash constant text := encode(sha256(convert_to('apply-companion-setup:device', 'UTF8')), 'hex');
   id uuid;
   result jsonb;
 begin
