@@ -9,6 +9,7 @@ import { PipelineProfileForm } from "./PipelineProfileForm";
 import { PipelineSettingsForm } from "./PipelineSettingsForm";
 import { PipelineQuestionCard } from "./PipelineQuestionCard";
 import { PipelineMatchLearningCard } from "./PipelineMatchLearningCard";
+import { PipelineExactPosting } from "./PipelineExactPosting";
 
 const TASK_LABELS: Record<PipelineTaskStatus, string> = {
   queued: "Queued", in_progress: "Matching / preparing", submitting: "Submission in progress · not confirmed",
@@ -212,7 +213,7 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
     }, 'profile');
   };
   const requestRun = async () => {
-    if (!runnable || !canRun || !snapshot || !selectedAgent) return;
+    if (!runnable || !canRun || !snapshot || !selectedAgent || selectedAgent.exactOnly) return;
     await operation(client => client.requestRun(bindingId, snapshot.settings.data.autoSubmit ? "auto" : "review", limit), result =>
       result.run.taskCount === 0 ? "Run recorded, but no new tasks were eligible. Nothing was submitted."
         : !agentReadiness(selectedAgent).ready ? "Run queued for your selected agent. Its worker is offline, paused or incompatible; nothing has been submitted."
@@ -284,9 +285,23 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
                 <button type="button" className={btnGhost + btnSm} onClick={() => setEditingSettings(true)}>Edit preferences</button></div>}
           </div>
         </>}
+        {privateData && selectedAgent && canRun && <PipelineExactPosting key={bindingId} agentLabel={selectedAgent.label} busy={busy} canQueue={runnable}
+          profileRevision={ownProfile?.revision} settingsRevision={snapshot.settings.revision} answersRevision={ownProfile?.answersRevision}
+          onImport={url => operation(client => client.importExactJob(url, bindingId), () => "Exact posting saved for preview. Nothing was queued.")}
+          onSwitch={post => operation(async client => {
+            await client.switchToExactOnly(bindingId);
+            return client.previewExactPosting(post.id, bindingId);
+          }, () => "This computer now accepts exact postings only. Nothing was queued.")}
+          onQueue={(post, mode, approvalId) => operation(client => client.queueExactPosting(post, mode, approvalId), () => mode === "review"
+            ? "One exact posting is ready for manual review. Nothing was submitted."
+            : "One exact posting was queued for automatic submission. Check Task timeline for confirmation.")}
+        />}
         <div className="flex flex-wrap items-end gap-2 rounded-lg border border-line/10 p-3">
-          <label className="text-[12px]">Maximum tasks this run<input className="inp mt-1 block w-28" aria-label="Pipeline run task limit" type="number" min="1" max="100" value={limit} disabled={busy || !canRun} onChange={event => setLimit(Number(event.target.value))} /></label>
-          <button type="button" className={btnPrimary + btnSm} disabled={busy || !canRun || !runnable} onClick={() => void requestRun()}>Run my pipeline</button>
+          {!selectedAgent?.exactOnly && <>
+            <label className="text-[12px]">Maximum tasks this run<input className="inp mt-1 block w-28" aria-label="Pipeline run task limit" type="number" min="1" max="100" value={limit} disabled={busy || !canRun} onChange={event => setLimit(Number(event.target.value))} /></label>
+            <button type="button" className={btnPrimary + btnSm} disabled={busy || !canRun || !runnable} onClick={() => void requestRun()}>Run my pipeline</button>
+          </>}
+          {selectedAgent?.exactOnly && <p className="w-full text-sm text-fnt">This computer processes only the exact postings you approve above.</p>}
           <button type="button" className={btnDanger + btnSm} disabled={busy || !snapshot.settings.data.enabled} onClick={() => void operation(client => client.putSettings({ expectedRevision: snapshot.settings.revision, settings: { ...snapshot.settings.data, enabled: false, autoSubmit: false } }), () => "Pipeline disabled. Future cycles are stopped; ambiguous past submission attempts remain unverified.", true)}>Turn pipeline off</button>
           <button type="button" className={btnDanger + btnSm} disabled={busy || !selectedAgent} onClick={() => void sendCommand("pause")}>Pause selected agent</button>
           <button type="button" className={btnGhost + btnSm} disabled={busy || !canRun || !selectedAgent} onClick={() => void sendCommand("resume")}>Resume selected agent</button>

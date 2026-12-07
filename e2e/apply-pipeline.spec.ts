@@ -102,6 +102,67 @@ function calls(backend: FixtureBackend, action: string) { return backend.calls.f
   expect(backend.pipelineRuns).toHaveLength(0); expect(backend.pipelineTasks).toHaveLength(0);
  });
 
+test("exact Greenhouse preview queues only after explicit approval @integration @simulated", async ({ page, backend }) => {
+  backend.persona = "addon"; seed(backend);
+  const postingId = "50000000-0000-4000-8000-000000000001";
+  const jobUrl = "https://boards.greenhouse.io/synthetic/jobs/42";
+  const job = { jobUrl, title: "Exact TypeScript posting", company: "Synthetic Exact Company", description: "TypeScript required.", skills: ["typescript"], location: "Remote" };
+  const now = new Date().toISOString();
+  const approvals: unknown[] = [], imports: unknown[] = [];
+  let exactOnly = false;
+  await page.route("**/functions/v1/import-job", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    imports.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, posting: { id: postingId, version: 1 } } });
+  });
+  await page.route("**/rest/v1/rpc/my_apply_pipeline_action", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { p_action, p_args } = route.request().postDataJSON();
+    if (p_action === "exact.switch") {
+      expect(p_args).toEqual({ bindingId: AGENT_A, confirm: true });
+      exactOnly = true;
+      backend.pipelineAgents[0].exact_only = true;
+      return route.fulfill({ json: { exactOnly: true } });
+    }
+    if (p_action === "exact.preview") {
+      expect(p_args).toEqual({ postingId, bindingId: AGENT_A });
+      return route.fulfill({ json: { id: postingId, version: 1, bindingId: AGENT_A, job, state: "shortlist", score: 100, reason: null,
+        matched: [["typescript"]], missing: [], profileRevision: 1, settingsRevision: 1, answersRevision: 1, autoAllowed: false, needsExactSwitch: !exactOnly } });
+    }
+    if (p_action !== "exact.queue") return route.fallback();
+    approvals.push(p_args);
+    const run = { id: RUN_B, binding_id: AGENT_A, scope: "exact", mode: "review", status: "queued", profile_revision: 1, settings_revision: 1,
+      answers_revision: 1, candidate_count: 1, task_count: 1, created_at: now, started_at: null, finished_at: null };
+    backend.pipelineRuns.unshift({ ...run, user_id: USER_A });
+    return route.fulfill({ json: { run } });
+  });
+  await signIn(page);
+  const panel = await openPipeline(page);
+  const exact = panel.getByRole("region", { name: "Review one exact posting" });
+  await exact.getByLabel("Greenhouse posting URL").fill(jobUrl);
+  await exact.getByRole("button", { name: "Preview posting" }).click();
+  await expect(exact.getByRole("link", { name: job.title })).toHaveAttribute("href", jobUrl);
+  await expect(exact.getByText("Matched: typescript")).toBeVisible();
+  expect(imports).toEqual([{ url: jobUrl, mode: "exact-greenhouse" }]);
+  expect(approvals).toHaveLength(0);
+  const switchButton = exact.getByRole("button", { name: "Switch this computer to exact postings only" });
+  await expect(switchButton).toBeDisabled();
+  await exact.getByLabel("Only process postings I approve individually on this computer.").check();
+  await switchButton.click();
+  await expect(panel.getByRole("button", { name: "Run my pipeline", exact: true })).toHaveCount(0);
+  expect(approvals).toHaveLength(0);
+  await expect(exact.getByRole("radio", { name: "Review only" })).toBeChecked();
+  await expect(exact.getByRole("radio", { name: "Auto-submit this posting" })).toBeDisabled();
+  const queue = exact.getByRole("button", { name: "Queue this posting" });
+  await expect(queue).toBeDisabled();
+  await exact.getByLabel("I approve this exact posting for manual review only.").check();
+  await queue.click();
+  await expect(panel.getByText("One exact posting is ready for manual review. Nothing was submitted.")).toBeVisible();
+  expect(approvals).toEqual([{ postingId, version: 1, bindingId: AGENT_A, profileRevision: 1, settingsRevision: 1,
+    answersRevision: 1, mode: "review", approvalId: expect.any(String), confirm: true }]);
+  expect(calls(backend, "run.request")).toHaveLength(0);
+});
+
 test("a revoked computer needs a new pairing, but restarting an offline binding does not @integration @simulated", async ({ page, backend }) => {
   backend.persona = "addon";
   seed(backend, USER_A, "Old", false);

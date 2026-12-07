@@ -315,3 +315,20 @@ export async function importFromUrlWithFallback(rawUrl: string, ctx: { supabaseU
   if (result.ok) return { ok: true, jobs: [result.job], listing: false };
   return result;
 }
+
+/** Exact pipeline import has no guest or browser fallback. An older Edge
+    response cannot masquerade as an owned posting snapshot. */
+export async function importExactPosting(client: Pick<import("@supabase/supabase-js").SupabaseClient, "functions">, url: string, token: string, signal: AbortSignal) {
+  const { data, error } = await client.functions.invoke("import-job", {
+    body: { url, mode: "exact-greenhouse" }, headers: { Authorization: `Bearer ${token}` }, signal
+  });
+  if (error) {
+    const context = (error as { context?: unknown }).context;
+    const reply = context instanceof Response ? await context.json().catch(() => null) : null;
+    throw new Error(typeof reply?.error === "string" ? reply.error : "Exact posting import is unavailable. No job was queued.");
+  }
+  if (data?.ok !== true || typeof data.posting?.id !== "string" || !Number.isInteger(data.posting?.version)) {
+    throw new Error("Exact posting import is unavailable. No job was queued.");
+  }
+  return { id: data.posting.id as string, version: data.posting.version as number };
+}
