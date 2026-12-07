@@ -35,7 +35,7 @@ execute(database, `begin; ${migration} commit;`);
 execute(database, `begin; ${migration} commit;`);
 for (const suite of ["contract", "leases", "safety", "matching", "reviewer", "answer-revisions"]) execute(database, read(`tests/apply-pipeline-${suite}.sql`));
 execute(database, read("tests/apply-pipeline-concurrency-setup.sql"));
-function raceLane(lane) {
+function raceSql(sql) {
   return new Promise(resolve => {
     const child = spawn("docker", ["exec", "-i", container, "psql", "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1"], { stdio: ["pipe", "pipe", "pipe"] });
     let error = "";
@@ -43,10 +43,11 @@ function raceLane(lane) {
     child.stdout.resume(); child.stderr.on("data", chunk => { error += chunk.toString(); });
     child.once("error", () => { clearTimeout(timer); resolve({ code: -1, error: "Unable to start disposable SQL lane" }); });
     child.once("exit", code => { clearTimeout(timer); resolve({ code, error }); });
-    child.stdin.end(`begin; select set_config('request.jwt.claim.role','service_role',true); select public.test_apply_pipeline_reserve_lane(${lane}); select pg_sleep(0.3); commit;`);
+    child.stdin.end(`begin; ${sql} select pg_sleep(0.3); commit;`);
   });
 }
-const races = await Promise.all([raceLane(1), raceLane(2)]);
+const reserveLane = lane => raceSql(`select set_config('request.jwt.claim.role','service_role',true); select public.test_apply_pipeline_reserve_lane(${lane});`);
+const races = await Promise.all([reserveLane(1), reserveLane(2)]);
 if (races.filter(row => row.code === 0).length !== 1 || races.filter(row => row.code !== 0 && /submission cap reached/.test(row.error)).length !== 1) {
   throw new Error(`Concurrent cap proof failed; inspect retained disposable database ${database}`);
 }
@@ -64,4 +65,13 @@ execute(database, learning);
 execute(database, read("tests/verified-match-learning.sql"));
 execute(database, read("migrations/20261202040125_apply_companion_setup.sql"));
 execute(database, read("tests/apply-companion-setup.sql"));
-console.log(`Verified match learning replay and current wrapper contracts passed in ${database}; retained for inspection.`);
+const exact = read("migrations/20261205090000_apply_exact_posting.sql");
+execute(database, exact);
+execute(database, exact);
+execute(database, read("tests/apply-exact-posting.sql"));
+const exactVotes = await Promise.all([raceSql('select public.test_apply_exact_race();'), raceSql('select public.test_apply_exact_race();')]);
+if (exactVotes.some(result => result.code !== 0)) throw new Error(`Concurrent exact approval failed: ${exactVotes.map(result => result.error).join('; ')}`);
+execute(database, `select public.test_apply_pipeline_assert((select count(*) from public.apply_exact_approvals where approval_id='4e111111-1111-4111-8111-111111111111')=1
+  and (select count(*) from public.apply_tasks where user_id='4a111111-1111-4111-8111-111111111111' and job->>'externalId'='44')=1
+  and (select count(*) from public.apply_runs where user_id='4a111111-1111-4111-8111-111111111111')=3,'concurrent exact approval commits only one run and task');`);
+console.log(`Verified match learning, companion setup and exact posting replay passed in ${database}; retained for inspection.`);

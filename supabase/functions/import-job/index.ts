@@ -23,6 +23,32 @@ import { corsHeaders, isAllowedOrigin, preflightResponse } from "../_shared/cors
 import { makeLimiter, clientKey } from "../_shared/ratelimit.ts";
 import { extractSalary, type SalaryBand } from "../_shared/salary.ts";
 import { extractFromJsonLd, parseMeta, robotsAllows, stripHtml, type RawJobPage, isListingPage, extractListingLinks } from "../_shared/importPage.ts";
+import { ExactGreenhouseError, loadExactGreenhouse } from "../_shared/exactGreenhouse.ts";
+import { serviceClient } from "../_shared/serviceClient.ts";
+
+async function importExact(req: Request, url: string, headers: Record<string, string>) {
+  const reply = (body: Record<string, unknown>, status: number) => new Response(JSON.stringify(body), { status, headers });
+  const token = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+  if (!token) return reply({ ok: false, error: "Sign in to import an exact posting." }, 401);
+  const client = serviceClient();
+  const { data: auth, error: invalid } = await client.auth.getUser(token);
+  if (invalid || !auth.user) return reply({ ok: false, error: "Sign in to import an exact posting." }, 401);
+  const { data: allowed, error: accessError } = await client.rpc("service_apply_agent_has_access", { p_user: auth.user.id });
+  if (accessError) return reply({ ok: false, error: "Exact posting import is unavailable. No job was queued." }, 503);
+  if (allowed !== true) return reply({ ok: false, error: "Auto-apply access is required to import an exact posting." }, 403);
+  try {
+    const posting = await loadExactGreenhouse(url);
+    const { data, error } = await client.rpc("service_apply_exact_import", {
+      p_user: auth.user.id, p_board: posting.board, p_external_id: posting.externalId, p_job: posting.job
+    });
+    if (error?.code === "42501") return reply({ ok: false, error: "Auto-apply access is required to import an exact posting." }, 403);
+    if (error) return reply({ ok: false, error: "Exact posting import is unavailable. No job was queued." }, 503);
+    return reply({ ok: true, posting: data }, 200);
+  } catch (error) {
+    if (error instanceof ExactGreenhouseError) return reply({ ok: false, error: error.message }, error.status);
+    throw error;
+  }
+}
 
 /* best-effort per-client cap: 15 imports/min */
 const limitImport = makeLimiter(15, 60_000);
@@ -44,10 +70,12 @@ Deno.serve(async (req) => {
     if (!limitImport(clientKey(req))) {
       return new Response(JSON.stringify({ ok: false, error: "too many imports — try again in a minute" }), { status: 429, headers });
     }
-    const { url } = await req.json().catch(() => ({})) as { url?: string };
+    const { url, mode } = await req.json().catch(() => ({})) as { url?: string; mode?: string };
     if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
       return new Response(JSON.stringify({ ok: false, error: "A valid job URL is required" }), { status: 400, headers });
     }
+
+    if (mode === "exact-greenhouse") return await importExact(req, url, headers);
 
     /* robots.txt guardrail — blocks before any page fetch (safeFetch: https,
        public hosts only; a blocked robots URL is treated as unreachable) */

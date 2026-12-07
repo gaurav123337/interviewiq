@@ -2,6 +2,15 @@
    legacy owner RPC, local resume cache, binding tokens or inferred answers. */
 import { getCloudState, getSupabaseClient, subscribeCloud } from "./cloud";
 import { extractContacts } from "./autoApply";
+import { importExactPosting } from "./importJob";
+
+export interface ExactPostingPreview {
+  id: string; version: number; bindingId: string; job: PipelineJob;
+  state: "shortlist" | "needs_review" | "rejected"; score: number | null; reason: string | null;
+  matched: string[][]; missing: string[][];
+  profileRevision: number | null; settingsRevision: number | null; answersRevision: number | null;
+  autoAllowed: boolean; needsExactSwitch: boolean;
+}
 
 export type AnswerScope = "global" | "country" | "employer" | "portal" | "application";
 export interface FactScope { country?: string; employer?: string; portal?: string; application?: string }
@@ -43,7 +52,7 @@ export type QuestionControl = "text" | "textarea" | "email" | "tel" | "url" | "s
 export interface PipelineQuestion { id: string; questionKey: string; meaning: string; questionText: string; controlType: QuestionControl; options: string[]; context: FactScope & { currency?: string }; scope: AnswerScope; scopeKey: string; currency: string | null; reason: string | null; profileRevision: number; status: "pending" | "answered" | "dismissed"; answerId: string | null; taskIds: string[]; createdAt: string; updatedAt: string }
 export interface PipelineAnswer { id: string; meaning: string; questionText: string; controlType: QuestionControl; options: string[]; context: FactScope & { currency?: string }; answer: string; scope: AnswerScope; scopeKey: string; profileRevision: number; confirmedAt: string; expiresAt: string | null; revokedAt: string | null; provenance: "user" }
 export interface PipelineBoard { id: string; url: string; host: string; label: string; type: "manual" | "greenhouse" | "lever" | "ashby" | "workday"; status: "pending" | "disabled" | "dead"; createdAt: string; updatedAt: string }
-export interface PipelineAgent { bindingId: string; label: string; engineVersion: string | null; capabilities: string[]; status: "ready" | "paused" | "offline" | null; profileMetadata: { revision?: number; resumeApproved?: boolean }; heartbeatAt: string | null; revokedAt: string | null; lastUsedAt: string | null }
+export interface PipelineAgent { bindingId: string; label: string; engineVersion: string | null; capabilities: string[]; status: "ready" | "paused" | "offline" | null; profileMetadata: { revision?: number; resumeApproved?: boolean }; heartbeatAt: string | null; revokedAt: string | null; lastUsedAt: string | null; exactOnly?: boolean }
 export interface PipelineSession { bindingId: string; portal: string; status: "authenticated" | "expired" | "login_required" | "unsupported"; accountLabel: string | null; checkedAt: string }
 export type PipelineCommandType = "pause" | "resume" | "retry_login" | "open_question" | "check_session" | "open_manual";
 export interface PipelineCommand { id: string; bindingId: string; type: PipelineCommandType; status: "queued" | "claimed" | "done" | "failed" | "cancelled"; reason: string | null; createdAt: string }
@@ -284,7 +293,7 @@ function agentRow(raw: unknown, userId: string): PipelineAgent {
   const metadata = object(row.profile_metadata);
   return { bindingId: id(row.binding_id), label: text(row.label, 200, 1), engineVersion: nullableText(row.engine_version, 100), capabilities: strings(row.capabilities, 50, 100),
     status: row.status === null ? null : oneOf(row.status, ["ready", "paused", "offline"] as const), profileMetadata: { ...(metadata.revision !== undefined ? { revision: integer(metadata.revision) } : {}), ...(metadata.resumeApproved !== undefined ? { resumeApproved: bool(metadata.resumeApproved) } : {}) },
-    heartbeatAt: nullableDate(row.heartbeat_at), revokedAt: nullableDate(row.revoked_at), lastUsedAt: nullableDate(row.last_used_at) };
+    heartbeatAt: nullableDate(row.heartbeat_at), revokedAt: nullableDate(row.revoked_at), lastUsedAt: nullableDate(row.last_used_at), ...(row.exact_only === undefined ? {} : { exactOnly: bool(row.exact_only) }) };
 }
 function sessionRow(raw: unknown, userId: string): PipelineSession {
   const row = object(raw); owner(row, userId);
@@ -341,6 +350,11 @@ export function createPipelineClient(userId: string) {
       if (name === "learning.grant" && /grant_not_eligible|insufficient.*(?:feedback|receipt)|graduation.*(?:denied|ineligible)/.test(message)) fail("This scope is not eligible for autonomy. The server requires three distinct current apply-similar preferences and two worker-observed manual receipts for the same portal and revisions. Self-reports do not count.");
       if (learningAction && /(?:factual|match)_veto|manual_only|core_gap|missing_core/.test(message)) fail("Factual requirements still block this action. Preferences and question answers cannot override verified skill or safety gaps.");
       if (/not[ _]entitled|entitlement_required/.test(message)) fail("Auto-apply access is required to start or change the pipeline. You can still cancel runs and revoke answers.");
+      if (name.startsWith("exact.") && /unsupported action|unknown action/.test(message)) fail("Exact posting runs are unavailable. No application was requested.");
+      if (/resolve outstanding broad work/.test(message)) fail("Cancel or finish the existing broad run in Task timeline before switching this computer.");
+      if (/exact postings only|exact-only first/.test(message)) fail("This computer must use its exact-posting controls. Reload to check its run scope.");
+      if (/current scoped autonomy grant required/.test(message)) fail("A current scoped autonomy grant is required. Review-only is still available.");
+      if (name === "exact.queue" && code === "23505") fail("This posting already has a task. Check Task timeline rather than submitting it again.");
       if (["PGRST202", "42883", "42P01"].includes(code)) fail(unavailable);
       fail("Pipeline request failed. Reload before retrying; completion is not confirmed.");
     }
@@ -416,6 +430,48 @@ export function createPipelineClient(userId: string) {
     const run = runRow(result.run, userId);
     if (run.bindingId !== selected) fail("Selected agent mismatch. Reload; no completion is confirmed.");
     return { run, publicFeedAvailable: bool(result.publicFeedAvailable) };
+  }
+  async function previewExactPosting(postingId: string, bindingId: string): Promise<ExactPostingPreview> {
+    const selected = id(bindingId);
+    const row = await action("exact.preview", { postingId: id(postingId), bindingId: selected });
+    if (row.id !== postingId || row.bindingId !== selected) return fail("The posting or computer changed. Preview it again before approval.");
+    const groups = (value: unknown) => Array.isArray(value) && value.length <= 200 ? value.map(group => strings(group, 100)) : fail();
+    const revision = (value: unknown) => value === null ? null : integer(value, 1);
+    return {
+      id: postingId, bindingId: selected, version: integer(row.version, 1), job: jobRow(row.job),
+      state: oneOf(row.state, ["shortlist", "needs_review", "rejected"] as const),
+      score: row.score === null ? null : integer(row.score, 0, 100), reason: row.reason === null ? null : text(row.reason, 200),
+      matched: groups(row.matched), missing: groups(row.missing), profileRevision: revision(row.profileRevision),
+      settingsRevision: revision(row.settingsRevision), answersRevision: revision(row.answersRevision),
+      autoAllowed: bool(row.autoAllowed), needsExactSwitch: bool(row.needsExactSwitch)
+    };
+  }
+  async function importExactJob(url: string, bindingId: string) {
+    const { client, token } = await authorized();
+    try {
+      const posting = await importExactPosting(client, text(url.trim(), 2048, 1), token, controller.signal);
+      check();
+      const result = await previewExactPosting(posting.id, bindingId);
+      if (result.version !== posting.version) return fail("This posting changed elsewhere. Import and review it again.");
+      return result;
+    } catch (error) {
+      check();
+      return fail(error instanceof Error ? error.message : "Exact posting import failed. No job was queued.");
+    }
+  }
+  async function switchToExactOnly(bindingId: string) {
+    if ((await action("exact.switch", { bindingId: id(bindingId), confirm: true })).exactOnly !== true) return fail();
+  }
+  async function queueExactPosting(post: ExactPostingPreview, mode: "review" | "auto", approvalId: string) {
+    if (post.state !== "shortlist" || post.needsExactSwitch || mode === "auto" && !post.autoAllowed) return fail("That posting is not eligible for the chosen mode. Preview it again.");
+    const result = await action("exact.queue", {
+      postingId: id(post.id), version: integer(post.version, 1), bindingId: id(post.bindingId), mode: oneOf(mode, ["review", "auto"] as const),
+      profileRevision: integer(post.profileRevision, 1), settingsRevision: integer(post.settingsRevision, 1), answersRevision: integer(post.answersRevision, 1),
+      approvalId: id(approvalId), confirm: true
+    });
+    const run = runRow(result.run, userId);
+    if (object(result.run).scope !== "exact" || run.bindingId !== post.bindingId || run.mode !== mode || run.taskCount !== 1 || run.candidateCount !== 1) return fail();
+    return run;
   }
   async function listRuns() { return rows((await action("run.list", { limit: 50 })).runs, runRow, userId); }
   async function cancelRun(runId: string) {
@@ -507,7 +563,7 @@ export function createPipelineClient(userId: string) {
     return result.bindingId === selected && result.type === commandType ? result : fail();
   }
   return { dispose, check, importDraft, getProfile, confirmProfile, getSettings, putSettings, listAnswers, revokeAnswer,
-    listQuestions, answerQuestion, listBoards, addBoard, requestRun, listRuns, cancelRun, listTasks, listAgents, listSessions, requestCommand,
+    listQuestions, answerQuestion, listBoards, addBoard, requestRun, importExactJob, previewExactPosting, switchToExactOnly, queueExactPosting, listRuns, cancelRun, listTasks, listAgents, listSessions, requestCommand,
     listLearning, recordMatchFeedback, answerMatchQuestion, reportManualApplication, revokeLearning, grantMatchAutonomy };
 }
 export type PipelineClient = ReturnType<typeof createPipelineClient>;

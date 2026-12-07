@@ -28,7 +28,7 @@
     "apply:pair": "node scripts/apply-pair.js",
     "apply:companion": "node scripts/apply-companion.js",
     "build:apply:windows": "node packaging/windows/build.mjs",
-    "test:apply:companion": "node --test tests/apply-worker/companion.test.mjs tests/apply-worker/installed-setup.test.mjs",
+    "test:apply:companion": "node --test tests/apply-worker/companion.test.mjs tests/apply-worker/installed-setup.test.mjs tests/apply-worker/exact-greenhouse.test.mjs",
     "apply:agent": "node scripts/apply-pipeline-worker.js",
     "test:apply:worker": "npm run test:apply:companion && node tests/apply-worker/process-fixture.mjs --mode all",
     "test:apply:sql": "node scripts/test-apply-pipeline-sql.mjs",
