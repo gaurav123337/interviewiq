@@ -252,8 +252,14 @@ declare
       if v_settings.data->>'enabled'<>'true'$s$
   ];
   i integer;
+  crlf constant text:=chr(13)||chr(10);
+  lf constant text:=chr(10);
 begin
+  /* The Management API preserves Windows checkout line endings in literals. */
+  body:=replace(body,crlf,lf);
   for i in 1..cardinality(original) loop
+    original[i]:=replace(original[i],crlf,lf);
+    patched[i]:=replace(patched[i],crlf,lf);
     if strpos(body,patched[i])>0 then continue; end if;
     if (length(body)-length(replace(body,original[i],'')))/length(original[i])<>1 then raise exception 'exact scope requires the expected historical pipeline body (guard %)',i; end if;
     body:=replace(body,original[i],patched[i]);

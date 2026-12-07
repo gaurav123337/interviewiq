@@ -66,7 +66,12 @@ execute(database, read("tests/verified-match-learning.sql"));
 execute(database, read("migrations/20261202040125_apply_companion_setup.sql"));
 execute(database, read("tests/apply-companion-setup.sql"));
 const exact = read("migrations/20261205090000_apply_exact_posting.sql");
-execute(database, exact);
+const guard = exact.match(/^do \$\$\r?\n[\s\S]*?^end \$\$;/m)?.[0];
+if (!guard) throw new Error("Exact scope guard not found");
+// psql can normalize input lines; pass the raw Windows guard bytes through
+// SQL instead to model the Management API's unnormalized file transport.
+const windowsGuard = Buffer.from(guard.replace(/\r?\n/g, "\r\n")).toString("hex");
+execute(database, exact.replace(guard, () => `do $transport$ begin execute convert_from(decode('${windowsGuard}','hex'),'UTF8'); end $transport$;`));
 execute(database, exact);
 execute(database, read("tests/apply-exact-posting.sql"));
 const exactVotes = await Promise.all([raceSql('select public.test_apply_exact_race();'), raceSql('select public.test_apply_exact_race();')]);
