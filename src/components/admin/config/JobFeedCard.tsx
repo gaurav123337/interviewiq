@@ -4,6 +4,7 @@ import { CONFIG } from "../../../config";
 import { refreshJobs, lastJobsRefresh, getCareerProfile, listJobs, recommendationsDigest, indiaDigest, rankCompanies } from "../../../services/jobs";
 import { applyDigest } from "../../../services/applyTrack";
 import { getLastJobsFetchReport, type JobsFetchReport } from "../../../services/admin";
+import { classifyJobsFetchReport } from "../../../services/admin/config";
 import { type RemoteConfig } from "../../../services/remoteConfig";
 import { toast } from "../../../toast";
 import { cardCls, btnPrimary, btnGhost, btnSm, NumField, Modal } from "../../ui";
@@ -24,6 +25,9 @@ export function JobFeedCard({ config }: JobFeedCardProps) {
   const [jobsReport, setJobsReport] = useState<JobsFetchReport | null>(null);
   const [jobsReportErr, setJobsReportErr] = useState<string | null>(null);
   const [jobsRefreshing, setJobsRefreshing] = useState(false);
+  const browserReport = Array.isArray(jobsReport?.per_source);
+  const reportSources = jobsReport ? classifyJobsFetchReport(jobsReport) : [];
+  const failedSources = reportSources.filter(row => row.state === "failed");
 
   const loadJobsReport = async () => {
     try {
@@ -35,9 +39,9 @@ export function JobFeedCard({ config }: JobFeedCardProps) {
   };
   useEffect(() => { void loadJobsReport(); }, []);
 
-  /* self-heal on view — if the feed is older than the auto-refresh interval */
+  /* Browser reports age against a different schedule; the ATS refresh cannot repair one. */
   useEffect(() => {
-    if (!jobsReport) return;
+    if (!jobsReport || browserReport) return;
     const hours = Math.max(1, Math.round(jobsHours) || 24);
     const stale = Date.now() - new Date(jobsReport.ran_at).getTime() > hours * 3_600_000
       && Date.now() - lastJobsRefresh() > hours * 3_600_000;
@@ -182,45 +186,44 @@ export function JobFeedCard({ config }: JobFeedCardProps) {
 
       {/* last refresh health */}
       {jobsReport && (
-        <div className={`mb-3 rounded-xl border p-3 ${Object.keys(jobsReport.errors).length ? "border-warn/30 bg-warn/[.07]" : "border-ok/25 bg-ok/[.06]"}`}>
+        <div className={`mb-3 rounded-xl border p-3 ${failedSources.length ? "border-warn/30 bg-warn/[.07]" : "border-line/20"}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[12px] font-extrabold">
-              {Object.keys(jobsReport.errors).length
-                ? `⚠️ Last refresh (${new Date(jobsReport.ran_at).toLocaleString()}) — ${Object.keys(jobsReport.errors).length} source${Object.keys(jobsReport.errors).length > 1 ? "s" : ""} failed`
-                : `✅ Last refresh (${new Date(jobsReport.ran_at).toLocaleString()}) — ${jobsReport.total} jobs (${jobsReport.added} new, ${jobsReport.updated} updated)`}
+              {browserReport ? "Last browser scrape" : "Last feed refresh"} ({new Date(jobsReport.ran_at).toLocaleString()}) — {jobsReport.total} jobs ({jobsReport.added} new, {jobsReport.updated} updated)
+              {failedSources.length > 0 && `; ${failedSources.length} failed`}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               {(() => {
-                const ageMs = Date.now() - new Date(jobsReport.ran_at).getTime();
-                const hours = Math.max(1, Math.round(jobsHours) || 24);
+                const ageMs = Math.max(0, Date.now() - new Date(jobsReport.ran_at).getTime());
+                const hours = browserReport ? 48 : Math.max(1, Math.round(jobsHours) || 24);
                 const stale = ageMs > hours * 3_600_000;
                 const mins = Math.round(ageMs / 60_000);
                 const label = mins < 60 ? `${mins}m ago` : `${Math.round(mins / 60)}h ago`;
                 return (
-                  <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${stale ? "bg-warn/15 text-warn" : "bg-ok/10 text-ok"}`}>
-                    {stale ? `⚠️ ${label} (stale)` : `🟢 ${label}`}
+                  <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${stale ? "bg-warn/15 text-warn" : "bg-deep/40 text-mut"}`}>
+                    {stale ? `${label} (stale)` : label}
                   </span>
                 );
               })()}
               <button className={btnGhost + btnSm} disabled={jobsRefreshing} onClick={() => void runJobsRefresh()} title="Refresh the feed now">
-                {jobsRefreshing ? "Refreshing…" : "🔄 Refresh now"}
+                {jobsRefreshing ? "Refreshing…" : "Refresh now"}
               </button>
               <button className={btnGhost + btnSm} onClick={() => void loadJobsReport()} title="Re-read the latest refresh report">↻</button>
             </div>
           </div>
-          {Object.keys(jobsReport.errors).length > 0 && (
+          {failedSources.length > 0 && (
             <div className="mt-2 space-y-1">
-              {Object.entries(jobsReport.errors).map(([src, err]) => (
-                <p key={src} className="text-[11.5px] text-warn">
-                  <span className="font-mono font-bold">{src}</span> — {err}
+              {failedSources.map(({ source, error }) => (
+                <p key={source} className="text-[11.5px] text-warn">
+                  <span className="font-mono font-bold">{source}</span> — {error}
                 </p>
               ))}
             </div>
           )}
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {Object.entries(jobsReport.per_source).map(([src, n]) => (
-              <span key={src} className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${jobsReport.errors[src] ? "bg-warn/15 text-warn" : "bg-ok/10 text-ok"}`}>
-                {src.replace(/^https?:\/\/[^/]+\//, "")}: {n}
+            {reportSources.map(({ source, state, found }) => (
+              <span key={source} className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${state === "failed" ? "bg-warn/15 text-warn" : state === "healthy" ? "bg-ok/10 text-ok" : "bg-deep/40 text-mut"}`}>
+                {source}: {state}{found !== null ? ` (${found})` : ""}
               </span>
             ))}
           </div>

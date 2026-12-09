@@ -63,8 +63,8 @@ export function isPrivateIpv4(a: number, b: number, c: number, d: number): boole
   if (a === 127) return true;                      // 127.0.0.0/8 loopback
   if (a === 169 && b === 254) return true;         // 169.254.0.0/16 link-local (cloud metadata)
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 0) return true;           // 192.0.0.0/24
-  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // protocol and TEST-NET blocks
+  if (a === 192 && b === 88 && c === 99) return true; // retired 6to4 relay addresses
   if (a === 192 && b === 168) return true;         // 192.168.0.0/16
   if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
   if (a === 198 && b === 51 && c === 100) return true;  // 198.51.100.0/24 TEST-NET
@@ -73,23 +73,23 @@ export function isPrivateIpv4(a: number, b: number, c: number, d: number): boole
   return false;
 }
 
-/** Extract an embedded IPv4 from an IPv6-mapped address (::ffff:a.b.c.d). */
-function mappedIpv4(host: string): number[] | null {
-  const m = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-  return m ? parseIpv4(m[1]) : null;
-}
-
-/** Private / loopback / ULA / link-local / multicast / unspecified IPv6. */
+/** Global-unicast IPv6 or an IPv4-mapped address with a public IPv4 value. */
 export function isPrivateIpv6(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
-  const mapped = mappedIpv4(h);
-  if (mapped) return isPrivateIpv4(mapped[0], mapped[1], mapped[2], mapped[3]);
-  if (h === "::" || h === "::1") return true;      // unspecified / loopback
-  if (/^fc[0-9a-f]|^fd[0-9a-f]/.test(h)) return true; // fc00::/7 ULA
-  if (h.startsWith("fe80") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb")) return true; // fe80::/10 link-local
-  if (h.startsWith("ff")) return true;             // ff00::/8 multicast
-  if (h.startsWith("2001:db8")) return true;       // documentation range
-  return false;
+  let h: string;
+  try { h = new URL(`http://[${host.replace(/^\[|\]$/g, "")}]`).hostname.slice(1, -1); }
+  catch { return true; }
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
+  if (mapped) {
+    const high = parseInt(mapped[1], 16), low = parseInt(mapped[2], 16);
+    return isPrivateIpv4(high >>> 8, high & 255, low >>> 8, low & 255);
+  }
+  const [head, next] = h.split(":");
+  const first = parseInt(head, 16);
+  const second = parseInt(next || "0", 16);
+  return !(first >= 0x2000 && first < 0x4000)
+    || (first === 0x2001 && (second < 0x200 || second === 0xdb8))
+    || first === 0x2002
+    || (first === 0x3fff && second < 0x1000);
 }
 
 export function isIpLiteral(host: string): boolean {
@@ -145,25 +145,30 @@ export interface SafeFetchOptions extends CheckUrlOptions {
   timeoutMs?: number;
   maxRedirects?: number;
   headers?: HeadersInit;
+  method?: string;
+  body?: string;
+  /** Additional caller-specific allowlist, checked before DNS on every hop. */
+  allowDestination?: (url: URL) => boolean;
 }
 
 /** Resolve the host and reject if ANY address is private/blocked. */
 async function assertPublicHost(host: string): Promise<void> {
-  if (isIpLiteral(host)) throw new SafeFetchError(`IP-literal host rejected (${host})`);
-  const ipv4 = await Deno.resolveDns(host, "A").catch(() => [] as string[]);
-  const ipv6 = await Deno.resolveDns(host, "AAAA").catch(() => [] as string[]);
-  const ips = [...ipv4, ...ipv6];
-  if (!ips.length) throw new SafeFetchError(`host ${host} did not resolve — refusing to fetch`);
-  for (const ip of ips) {
-    const clean = normalizeHost(ip);
-    if (isIpv4Literal(clean)) {
-      const p = parseIpv4(clean)!;
-      if (isPrivateIpv4(p[0], p[1], p[2], p[3])) {
-        throw new SafeFetchError(`host ${host} resolves to blocked address ${clean}`);
-      }
-    } else if (isPrivateIpv6(clean)) {
-      throw new SafeFetchError(`host ${host} resolves to blocked address ${clean}`);
+  const resolve = (kind: "A" | "AAAA") => Deno.resolveDns(host, kind).catch((e: unknown) => {
+    // A host may not publish both record types. Other resolver failures don't
+    // attest that the missing address family is safe.
+    if (e instanceof Error && e.name === "NotFound") return [];
+    throw new SafeFetchError(`failed to resolve host ${host} safely`);
+  });
+  const [ipv4, ipv6] = await Promise.all([resolve("A"), resolve("AAAA")]);
+  if (!ipv4.length && !ipv6.length) throw new SafeFetchError(`host ${host} did not resolve — refusing to fetch`);
+  for (const ip of ipv4) {
+    const address = parseIpv4(ip);
+    if (!address || isPrivateIpv4(address[0], address[1], address[2], address[3])) {
+      throw new SafeFetchError(`host ${host} resolves to blocked address ${ip}`);
     }
+  }
+  for (const ip of ipv6) {
+    if (isPrivateIpv6(ip)) throw new SafeFetchError(`host ${host} resolves to blocked address ${ip}`);
   }
 }
 
@@ -177,20 +182,26 @@ export async function safeFetch(
   try {
     let current = rawUrl;
     let redirects = 0;
+    const method = opts.method?.toUpperCase() ?? "GET";
+    const maxRedirects = method === "GET" || method === "HEAD" ? opts.maxRedirects ?? 3 : 0;
     for (;;) {
       const chk = checkUrl(current, opts);
       if (!chk.ok) throw new SafeFetchError(chk.reason);
+      if (opts.allowDestination && !opts.allowDestination(chk.url)) throw new SafeFetchError("destination not allowed");
       await assertPublicHost(chk.host);
-      const res = await fetch(current, {
+      const res = await fetch(chk.url, {
         redirect: "manual",
         signal: controller.signal,
-        headers: opts.headers
+        headers: opts.headers,
+        method,
+        body: opts.body,
       });
       if ([301, 302, 303, 307, 308].includes(res.status)) {
         const loc = res.headers.get("location");
         if (!loc) return res;
-        if (++redirects > (opts.maxRedirects ?? 3)) throw new SafeFetchError("too many redirects");
-        current = new URL(loc, current).toString();
+        await res.body?.cancel().catch(() => {});
+        if (++redirects > maxRedirects) throw new SafeFetchError("too many redirects");
+        current = new URL(loc, chk.url).toString();
         continue;
       }
       return res;

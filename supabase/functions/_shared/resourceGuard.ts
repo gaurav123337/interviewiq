@@ -134,7 +134,7 @@ export async function guardResource(rawUrl: string, opts: GuardOptions = {}): Pr
   reasons.push(`scheme+host ok (${link.host})`);
 
   const fetchImpl = opts.fetchImpl ?? ((url: string, init?: RequestInit) =>
-    safeFetch(url, { ...(init ?? {}), timeoutMs: opts.timeoutMs ?? 10_000, maxRedirects: opts.maxRedirects ?? 3 }));
+    safeFetch(url, { headers: init?.headers, timeoutMs: opts.timeoutMs ?? 10_000, maxRedirects: opts.maxRedirects ?? 3 }));
 
   /* Resolve the redirect chain and re-check the FINAL url (a shortener
      pointing at malware is caught at the destination) */

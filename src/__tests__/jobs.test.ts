@@ -282,6 +282,57 @@ describe("feed services", () => {
     expect(jobs.some(j => j.source === "playwright" && j.company === "Acme")).toBe(true);
   });
 
+  it("retains Workday alongside existing sources in the browser feed and cache", async () => {
+    const rows = {
+      workday: [{ source: "workday", external_id: "mastercard/CorporateCareers/R123", title: "Engineer", company: "Mastercard", description: "", url: "https://mastercard.wd1.myworkdayjobs.com/en-US/CorporateCareers/job/Engineer_R123", posted_at: null }],
+      lever: [{ source: "lever", external_id: "lever-id", title: "Engineer", company: "Acme", description: "", url: "https://jobs.lever.co/acme/lever-id", posted_at: null }],
+    };
+    from.mockReturnValue({ select: vi.fn(() => ({ eq: (_col: string, source: keyof typeof rows) => ({
+      order: () => ({ limit: async () => ({ data: rows[source] ?? [], error: null }) }),
+    }) })) });
+    const { loadJobsFromCloud, listJobs } = await import("../services/jobs");
+    expect((await loadJobsFromCloud()).map(j => j.source).sort()).toEqual(["lever", "workday"]);
+    expect(listJobs().map(j => j.source).sort()).toEqual(["lever", "workday"]);
+  });
+
+  it("projects only explicit Greenhouse publication provenance, not an old updated_at", async () => {
+    const unverified = { source: "greenhouse", external_id: "91", title: "Engineer", company: "Acme", description: "", url: "https://boards.greenhouse.io/acme/jobs/91", posted_at: "2026-12-08T06:00:00Z" };
+    const select = vi.fn((_columns: string) => ({ eq: (_col: string, source: string) => ({
+      order: () => ({ limit: async () => ({ data: source === "greenhouse" ? [unverified, { ...unverified, external_id: "92", meta: { postedAtSource: "first_published", ignored: "details" } }] : [], error: null }) }),
+    }) }));
+    from.mockReturnValue({ select });
+    const { loadJobsFromCloud } = await import("../services/jobs");
+    const jobs = await loadJobsFromCloud();
+    expect(jobs[0]).toHaveProperty("postedAt", null);
+    expect(jobs[0]).not.toHaveProperty("postedAtSource");
+    expect(jobs[1]).toHaveProperty("postedAtSource", "first_published");
+    expect(jobs[1]).not.toHaveProperty("meta");
+    expect(String(select.mock.calls[0]?.[0])).toMatch(/\bmeta\b/);
+  });
+
+  it("loads status only from the sanitized RPC and drops unrecognized sources and fields", async () => {
+    rpc.mockResolvedValue({ data: [
+      { source: "workday", state: "empty", attemptedAt: "2026-12-08T06:00:00Z", succeededAt: "2026-12-08T06:00:00Z", error: "not a browser field" },
+      { source: "greenhouse:private-board", state: "healthy", attemptedAt: null, succeededAt: null },
+    ], error: null });
+    const { getJobFeedStatus } = await import("../services/jobs");
+    expect(await getJobFeedStatus()).toEqual([
+      { source: "workday", state: "empty", attemptedAt: "2026-12-08T06:00:00Z", succeededAt: "2026-12-08T06:00:00Z" },
+    ]);
+    expect(rpc).toHaveBeenCalledWith("job_feed_status");
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it("does not read admin reports when the sanitized RPC is unavailable", async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: "PGRST202", message: "RPC unavailable" } });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { getJobFeedStatus } = await import("../services/jobs");
+      expect(await getJobFeedStatus()).toEqual([]);
+      expect(from).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+
   it("refreshJobs posts to jobs-fetch with the auth token and reloads the feed", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ added: 3, updated: 1, total: 12 }) });
     vi.stubGlobal("fetch", fetchMock);
@@ -296,6 +347,21 @@ describe("feed services", () => {
     expect(url).toContain("/functions/v1/jobs-fetch");
     expect((opts.headers as Record<string, string>).Authorization).toBe("Bearer tok-jobs");
     vi.unstubAllGlobals();
+  });
+
+  it("keeps cached jobs and freshness unchanged when every source fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      total: 0, perSource: { "workday:acme": 0 }, errors: { "workday:acme": "unavailable" }
+    }) }));
+    getSession.mockResolvedValue({ data: { session: { access_token: "tok-jobs" } } });
+    try {
+      const { refreshJobs, lastJobsRefresh, listJobs } = await import("../services/jobs");
+      const before = { jobs: listJobs(), at: lastJobsRefresh() };
+      await expect(refreshJobs()).rejects.toThrow(/no job source refreshed/i);
+      expect(lastJobsRefresh()).toBe(before.at);
+      expect(listJobs()).toEqual(before.jobs);
+      expect(from).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("refreshJobs surfaces a server rejection", async () => {

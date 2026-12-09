@@ -102,6 +102,73 @@ function calls(backend: FixtureBackend, action: string) { return backend.calls.f
   expect(backend.pipelineRuns).toHaveLength(0); expect(backend.pipelineTasks).toHaveLength(0);
  });
 
+test("verified shortlist selects one posting and saves manual links without queueing @integration @simulated", async ({ page, backend }) => {
+  backend.persona = "addon"; seed(backend);
+  const selected = "https://job-boards.greenhouse.io/fixture/jobs/42";
+  const manual = "https://www.linkedin.com/jobs/view/1234567890";
+  const job = { jobUrl: selected, title: "First confirmed match", company: "Synthetic Employer", description: "TypeScript required.", skills: ["typescript"], location: "Remote", source: "greenhouse" };
+  const fixture = { id: "1", job, state: "shortlist", score: 100, reason: null, matched: [["typescript"]], missing: [] };
+  const now = new Date().toISOString();
+  const items = [fixture,
+    { ...fixture, id: "2", score: 80, job: { ...job, title: "Second confirmed match", jobUrl: "https://jobs.lever.co/synthetic/fixture", source: "lever" } },
+    { ...fixture, id: "3", state: "needs_review", reason: "posting_age_unknown_or_stale", job: { ...job, title: "Unknown date role" } },
+    { ...fixture, id: "4", state: "rejected", reason: "role_filter", job: { ...job, title: "Out-of-scope role" } }
+  ];
+  const calls: string[] = [];
+  let saved: { id: string; portal: string; jobUrl: string; savedAt: string } | null = null;
+  await page.route("**/rest/v1/rpc/job_feed_status", route => route.fulfill({ json: [{ source: "greenhouse", state: "healthy", attemptedAt: now, succeededAt: now }] }));
+  await page.route("**/functions/v1/import-job", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    expect(route.request().postDataJSON()).toEqual({ url: selected, mode: "exact-greenhouse" });
+    calls.push("import");
+    await route.fulfill({ json: { ok: true, posting: { id: "50000000-0000-4000-8000-000000000001", version: 1 } } });
+  });
+  await page.route("**/rest/v1/rpc/my_apply_pipeline_action", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { p_action: action, p_args: args } = route.request().postDataJSON();
+    calls.push(action);
+    if (action === "feed.shortlist") return route.fulfill({ json: { state: "ready", scanned: 4, hasMore: false, profileRevision: 1, settingsRevision: 1, items } });
+    if (action === "feed.review.list") return route.fulfill({ json: { items: saved ? [saved] : [] } });
+    if (action === "feed.review.save") {
+      expect(args).toEqual({ url: `${manual}?trk=fixture` });
+      saved = { id: "60000000-0000-4000-8000-000000000001", portal: "linkedin", jobUrl: manual, savedAt: now };
+      return route.fulfill({ json: { item: saved } });
+    }
+    if (action === "exact.preview") return route.fulfill({ json: { ...fixture, id: args.postingId, version: 1, bindingId: AGENT_A,
+      profileRevision: 1, settingsRevision: 1, answersRevision: 1, autoAllowed: false, needsExactSwitch: true } });
+    return route.fallback();
+  });
+  await signIn(page);
+  await page.goto("#/jobs");
+  const shortlist = page.getByRole("region", { name: "Verified shortlist", exact: true });
+  const ranked = shortlist.getByRole("region", { name: "Shortlist", exact: true });
+  await expect(ranked.getByRole("heading", { name: /confirmed match/ })).toHaveText(["First confirmed match", "Second confirmed match"]);
+  await expect(ranked.getByText("Matched: typescript").first()).toBeVisible();
+  await expect(shortlist.getByText("Unknown date role", { exact: true })).toBeVisible();
+  await expect(shortlist.getByText("Out-of-scope role", { exact: true })).toBeHidden();
+  await shortlist.getByText("Rejected (1)", { exact: true }).click();
+  await expect(shortlist.getByText("Out-of-scope role", { exact: true })).toBeVisible();
+  await expect(shortlist.getByText("Healthy", { exact: true })).toBeVisible();
+  await ranked.getByRole("button", { name: "Review this posting", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Application pipeline", exact: true });
+  const agent = panel.getByLabel("Pipeline agent", { exact: true });
+  await expect(agent).toHaveValue("");
+  await agent.selectOption(AGENT_A);
+  const exact = panel.getByRole("region", { name: "Review one exact posting" });
+  await expect(exact.getByLabel("Greenhouse posting URL")).toHaveValue(selected);
+  expect(calls).not.toContain("import");
+  await exact.getByRole("button", { name: "Preview posting" }).click();
+  await expect(exact.getByRole("link", { name: job.title })).toHaveAttribute("href", selected);
+  await shortlist.getByLabel("Naukri or LinkedIn posting URL").fill(`${manual}?trk=fixture`);
+  await shortlist.getByRole("button", { name: "Save for review only" }).click();
+  await expect(shortlist.getByText("User-provided · unverified", { exact: true })).toBeVisible();
+  await expect(shortlist.getByRole("link", { name: "View LinkedIn posting", exact: true })).toHaveAttribute("href", manual);
+  await page.reload();
+  await expect(shortlist.getByRole("link", { name: "View LinkedIn posting", exact: true })).toHaveAttribute("href", manual);
+  expect(calls.filter(action => ["run.request", "exact.switch", "exact.queue", "learning.grant"].includes(action))).toEqual([]);
+  expect(calls.filter(action => action === "import")).toHaveLength(1);
+});
+
 test("exact Greenhouse preview queues only after explicit approval @integration @simulated", async ({ page, backend }) => {
   backend.persona = "addon"; seed(backend);
   const postingId = "50000000-0000-4000-8000-000000000001";

@@ -28,6 +28,7 @@ import {benchLevelForYears, detectMarket, type BenchLevel, type Market} from "..
 import { downloadZip } from "../services/zip";
 import { AutoApplyCard } from "./jobs/AutoApplyCard";
 import ApplyPipelinePanel from "./jobs/ApplyPipelinePanel";
+import { VerifiedJobShortlistCard } from "./jobs/VerifiedJobShortlistCard";
 
 import { ReportModal } from "./jobs/ReportModal";
 import { ImportModal } from "./jobs/ImportModal";
@@ -108,13 +109,22 @@ export function Jobs() {
      the button honestly. Track the live auth state instead, so a signed-out
      user sees a disabled button rather than one that throws on click. */
   const [signedIn, setSignedIn] = useState<boolean>(() => !!getCloudState().user);
-  const [accountId, setAccountId] = useState<string | null>(() => getCloudState().user?.id ?? null);
-  useEffect(() => subscribeCloud(s => { setSignedIn(!!s.user); setAccountId(s.user?.id ?? null); }), []);
+  const [account, setAccount] = useState(() => ({ id: getCloudState().user?.id ?? null, version: 0 }));
+  const accountId = account.id;
+  const accountKey = `${accountId ?? "guest"}:${account.version}`;
+  const [postingSelection, setPostingSelection] = useState<{ accountKey: string; requestId: number; url: string } | null>(null);
+  const [matchRevision, setMatchRevision] = useState(0);
+  useEffect(() => subscribeCloud(s => {
+    const id = s.user?.id ?? null;
+    setSignedIn(!!id);
+    setAccount(previous => id === previous.id ? previous : { id, version: previous.version + 1 });
+  }), []);
   /* Auto-apply entitlement and administrator capability are separate server-
      verified facts. Entitlement unlocks only personal/local-safe content;
      administrator state separately controls the legacy global control center. */
   const [autoApplyEntitled, setAutoApplyEntitled] = useState<boolean>(() => !!getCloudState().user && serverAutoApply());
   const [isAdmin, setIsAdmin] = useState<boolean>(() => getAdminState().isAdmin);
+  const canUsePipeline = !!accountId && (autoApplyEntitled || isAdmin && getAdminState().isAdmin);
   useEffect(() => subscribeEntitlement(() => setAutoApplyEntitled(!!getCloudState().user && serverAutoApply())), []);
   useEffect(() => subscribeAdmin(s => setIsAdmin(s.isAdmin)), []);
   useEffect(() => {
@@ -455,7 +465,13 @@ export function Jobs() {
         addSuggestedSkill={addSuggestedSkill}
       />
 
-      <ApplyPipelinePanel canRun={!!accountId && (autoApplyEntitled || isAdmin && getAdminState().isAdmin)} />
+      {accountId && <VerifiedJobShortlistCard key={accountKey} userId={accountId} canDiscover={canUsePipeline} matchRevision={matchRevision}
+        onReview={url => {
+          if (getCloudState().user?.id !== accountId) return;
+          setPostingSelection(previous => ({ accountKey, requestId: (previous?.requestId ?? 0) + 1, url }));
+        }} />}
+      <ApplyPipelinePanel canRun={canUsePipeline} postingSelection={postingSelection?.accountKey === accountKey ? postingSelection : undefined}
+        onMatchingChanged={() => setMatchRevision(value => value + 1)} />
 
       <AutoApplyCard
         key={accountId ?? "guest"}

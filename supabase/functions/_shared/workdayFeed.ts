@@ -1,51 +1,38 @@
-/* Phase 4 (compliant cloud collectors) — Workday CXS feed parsing for the
-   jobs-fetch edge function. Pure, deno-tested — mirrors the same contract the
-   local engine's parseWorkdayJobs (scripts/apply-engine-lib.js) already pins:
-   the feed carries NO full JD (description stays title+location), the prose
-   `postedOn` becomes an honest estimated posted_at, and a row without a
-   usable identity is skipped rather than guessed. */
+/* Parses the public Workday CXS jobs list. Description is title + location
+   upstream; postedOn is an estimate, not proof of publication. */
 
 export interface WorkdayRef {
   tenant: string;
   site: string;
-  /** the CXS POST endpoint, built from the ref — never guessed per posting */
   apiUrl: string;
 }
 
-const TOKEN_RE = /^[a-z0-9][a-z0-9_-]{1,60}$/i;
+const TENANT_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+const SITE_RE = /^[a-z0-9][a-z0-9_-]{0,60}$/i;
 
-/** "mastercard/CorporateCareers" → the CXS POST plan. A ref without BOTH a
-    valid tenant and site segment is unusable (unlike Greenhouse, Workday
-    cannot be listed without the site name) — null keeps the honest skip. */
+/** Both a tenant and case-sensitive site are required to list postings. An
+    optional .wdN identifies the Workday cluster, not a user-supplied domain. */
 export function parseWorkdayRef(ref: string): WorkdayRef | null {
-  const parts = String(ref ?? "").split("/").filter(Boolean);
+  const parts = ref.trim().split("/");
   if (parts.length !== 2) return null;
-  const [tenant, site] = parts;
-  /* a ref MAY name its data-center host ("kla.wd1") — the CXS tenant path
-     segment is always the BASE (e.g. "mastercard"), so the .wdN host suffix
-     is split off, never smuggled into the cxs URL */
-  const base = tenant.replace(/\.wd[1-5]$/i, "");
-  if (!TOKEN_RE.test(base) || !TOKEN_RE.test(site)) return null;
-  const wd = tenant.match(/\.wd([1-5])$/i)?.[1] ?? "1"; // wd1..wd5 are the documented clusters
-  return { tenant: base, site, apiUrl: `https://${base}.wd${wd}.myworkdayjobs.com/wday/cxs/${base}/${site}/jobs` };
+  const [tenantRef, site] = parts;
+  const cluster = tenantRef.match(/\.wd([1-9]\d?)$/i);
+  const tenant = (cluster ? tenantRef.slice(0, cluster.index) : tenantRef).toLowerCase();
+  if (!TENANT_RE.test(tenant) || !SITE_RE.test(site)) return null;
+  const wd = cluster?.[1] ?? "1";
+  return { tenant, site, apiUrl: `https://${tenant}.wd${wd}.myworkdayjobs.com/wday/cxs/${tenant}/${site}/jobs` };
 }
 
-/** "Posted 3 Days Ago" / "Posted Today" / "Posted 30+ Days Ago" → hours.
-    The feed stamps prose only — an estimated posted_at beats null ordering,
-    and the estimate direction (older, never fresher) keeps "new" tables
-    honest: "Today" is 0h while "30+ Days" is capped at 30*24. */
+/** Approximate the age from Workday's coarse stamp. "30+" is a lower bound
+    on age, and a missing or unreadable stamp stays unknown. */
 export function proseAgeToHours(postedOn: string): number | null {
-  const m = String(postedOn ?? "").match(/^(?:posted\s+)?(\w+)\s*(?:hours?|days?|days\+\+)$/i)
-    ?? String(postedOn ?? "").match(/^(?:posted\s+)?(\d+)(hours?|days?)(?:\s+ago)?$/i);
-  const s = String(postedOn ?? "").toLowerCase().replace(/^posted\s+/i, "").trim();
-  if (/^today$/.test(s) || /^just posted$/.test(s)) return 0;
-  if (/^yesterday$/.test(s)) return 24;
-  const num = s.match(/^(\d+)\s*\+?\s*(hours?|days?)(?:\s+ago)?$/);
-  if (num) {
-    const n = parseInt(num[1], 10);
-    return /hours?/.test(num[2]) ? n : n * 24;
-  }
-  return null;
+  const s = postedOn.trim().toLowerCase().replace(/^posted\s+/, "");
+  if (s === "today" || s === "just posted") return 0;
+  if (s === "yesterday") return 24;
+  const age = s.match(/^(\d+)\s*\+?\s*(hours?|days?)(?:\s+ago)?$/);
+  if (!age) return null;
+  const hours = Number(age[1]) * (age[2].startsWith("day") ? 24 : 1);
+  return Number.isSafeInteger(hours) ? hours : null;
 }
 
 export interface WorkdayPosting {
@@ -53,29 +40,67 @@ export interface WorkdayPosting {
   title: string;
   location: string | null;
   remote: boolean;
-  /** canonical posting URL when the feed carried one — NEVER guessed */
   url: string;
-  postedAt: string | null; // ISO estimate from the prose stamp
+  postedAt: string | null;
 }
 
-export function parseWorkdayPostings(payload: unknown, { now = Date.now() } = {}): WorkdayPosting[] {
-  const jobs = Array.isArray((payload as { jobPostings?: unknown[] })?.jobPostings)
-    ? (payload as { jobPostings: Record<string, unknown>[] }).jobPostings
-    : [];
+const text = (value: unknown): string => typeof value === "string" ? value.trim() : "";
+
+function isPostingPath(path: string): boolean {
+  if (!path.startsWith("/job/") || /[?#\\]/.test(path)) return false;
+  try {
+    return path.slice(5).split("/").every(part => {
+      const decoded = decodeURIComponent(part);
+      return !!decoded && decoded !== "." && decoded !== ".." && !/[/\\\x00-\x1f\x7f]/.test(decoded);
+    });
+  } catch { return false; }
+}
+
+function postingLink(row: Record<string, unknown>, plan: WorkdayRef): { url: string; path: string } | null {
+  const origin = new URL(plan.apiUrl).origin;
+  const externalPath = text(row.externalPath);
+  // Most CXS responses have only this public `/job/...` path. Bind it to the
+  // original tenant + site, never interpret it as a URL or a new origin.
+  if (isPostingPath(externalPath)) {
+    const prefix = `/en-US/${plan.site}`;
+    const url = new URL(`${origin}${prefix}${externalPath}`);
+    const path = url.pathname.slice(prefix.length);
+    if (isPostingPath(path)) return { url: url.href, path };
+  }
+  if (!text(row.canonicalPostingUrl)) return null;
+  try {
+    const url = new URL(text(row.canonicalPostingUrl));
+    if (url.protocol !== "https:" || url.origin !== origin || url.username || url.password) return null;
+    const localPath = url.pathname.replace(/^\/[a-z]{2,3}-[a-z]{2}(?=\/)/i, "");
+    const prefix = `/${plan.site}`;
+    if (!localPath.startsWith(prefix)) return null;
+    const path = localPath.slice(prefix.length);
+    return isPostingPath(path) ? { url: `${url.origin}${url.pathname}`, path } : null;
+  } catch { return null; }
+}
+
+export function parseWorkdayPostings(payload: unknown, { plan, now = Date.now() }: { plan: WorkdayRef; now?: number }): WorkdayPosting[] {
+  const jobs = (payload as { jobPostings?: unknown } | null)?.jobPostings;
+  if (!Array.isArray(jobs)) return [];
   const out: WorkdayPosting[] = [];
-  for (const j of jobs) {
-    const title = String(j?.title ?? "").trim();
-    const externalId = String(j?.externalId ?? "").trim();
-    if (!title || !externalId) continue; // no identity → can't be deduped later — skip, honest
-    const loc = String(j?.locationsText ?? "").trim() || null;
-    const hours = proseAgeToHours(String(j?.postedOn ?? ""));
+  const seen = new Set<string>();
+  for (const row of jobs) {
+    if (!row || typeof row !== "object") continue;
+    const title = text(row.title);
+    if (!title) continue;
+    const posting = postingLink(row, plan);
+    if (!posting) continue;
+    const externalId = text(row.externalId) || posting.path;
+    if (seen.has(externalId)) continue;
+    seen.add(externalId);
+    const location = text(row.locationsText) || null;
+    const hours = proseAgeToHours(text(row.postedOn));
+    const estimate = hours === null ? NaN : new Date(now - hours * 3_600_000).getTime();
     out.push({
-      externalId,
-      title,
-      location: loc,
-      remote: /remote|work from home/i.test(loc ?? ""),
-      url: String((j as { canonicalPostingUrl?: string }).canonicalPostingUrl ?? "").trim(),
-      postedAt: hours !== null ? new Date(now - hours * 3_600_000).toISOString() : null,
+      externalId, title, location,
+      remote: /\bremote\b|work from home/i.test(location ?? ""),
+      url: posting.url,
+      postedAt: Number.isFinite(estimate) ? new Date(estimate).toISOString() : null,
     });
   }
   return out;

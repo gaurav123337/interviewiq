@@ -106,6 +106,12 @@ export class FixtureBackend {
       case "learning.list": if (shape(["limit", "offset"]) && limit() && (args.offset === undefined || Number.isSafeInteger(args.offset) && args.offset >= 0 && args.offset <= 2147483647)) {
         return reply({ hasMore: false, learning: { feedback: [], grants: [], receipts: [], questions: [], eligibility: [] } });
       } break;
+      case "feed.shortlist": if (shape([])) {
+        if (!entitled) return needAccess();
+        return reply({ state: profile && preferences ? "ready" : "setup_required", scanned: 0, hasMore: false,
+          profileRevision: profile?.revision ?? null, settingsRevision: preferences?.revision ?? null, items: [] });
+      } break;
+      case "feed.review.list": if (shape([])) return reply({ items: [] }); break;
       case "profile.get": if (shape([])) return reply({ profile: profile ?? null }); break;
       case "settings.get": if (shape([])) {
         if (!preferences) { preferences = { revision: 1, data: structuredClone(PIPELINE_DEFAULTS), updated_at: now }; this.pipelineSettings.set(this.userId, preferences); }
@@ -271,6 +277,9 @@ export class FixtureBackend {
         return json(this.notifyMetadata());
       }
       if (rpc === "get_my_entitlement") return json([this.entitlement()]);
+      if (rpc === "job_feed_status" && method === "POST" && Object.keys(body).length === 0) {
+        return this.signedIn ? json([]) : denied();
+      }
       if (rpc === "my_apply_pipeline_action" && method === "POST") {
         if (!this.signedIn) return denied();
         const result = this.pipelineContract(body);
