@@ -39,8 +39,8 @@ jobs:
       - name: Install Playwright + Chromium
         if: steps.check-secrets.outputs.configured == 'true'
         run: |
-          npm i --no-save playwright@latest
-          npx playwright install --with-deps chromium
+          npm ci --ignore-scripts
+          node node_modules/@playwright/test/cli.js install --with-deps chromium
       # No continue-on-error: the script handles per-target failures itself
       # (report row is always written) and exits 1 when everything failed,
       # so Actions surfaces red instead of silently hiding a dead pipeline.

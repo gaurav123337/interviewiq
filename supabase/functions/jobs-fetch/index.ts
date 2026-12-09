@@ -15,61 +15,20 @@
    computed client-side (offline, Pro-gated); this function only normalizes
    the feed. */
 
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { applyBoardIdentity, type ApplyBoardIdentity } from "../_shared/applyBoards.ts";
 import { toEpochMs } from "../_shared/dates.ts";
 import { getSecret } from "../_shared/secrets.ts";
 import { enrichSalary, extractCompanySize, extractSalary, type SalaryBand } from "../_shared/salary.ts";
 import { companyFromLink, feedTitle, parseRss, splitRssTitle, stripJobNumberPrefix } from "../_shared/rss.ts";
-import { safeFetch, readBodyText, SafeFetchError } from "../_shared/safeFetch.ts";
+import { readBodyText } from "../_shared/safeFetch.ts";
 import { corsHeaders, isAllowedOrigin, preflightResponse } from "../_shared/cors.ts";
 import { callerFrom } from "../_shared/auth.ts";
 import { makeLimiter, clientKey } from "../_shared/ratelimit.ts";
-import { parseWorkdayRef, parseWorkdayPostings } from "../_shared/workdayFeed.ts"; // Phase 4: Workday CXS cloud collector
+import { fetchFeedJson, fetchGreenhouseListings, fetchWorkdayListings, requestFeed } from "./sources.ts";
 
-/* ATS provider → exact API hosts (defense-in-depth: a tampered board value
-   can only ever hit these hosts). RSS/RemoteOK are public-host validated by
-   safeFetch instead (their URLs are admin-configurable by design). */
-const PROVIDER_HOSTS: Record<string, string[]> = {
-  greenhouse: ["boards-api.greenhouse.io"],
-  ashby: ["api.ashbyhq.com"],
-  lever: ["api.lever.co"],
-  remoteok: ["remoteok.com"],
-  /* Workday tenants multiply per employer ({base}.wdN.myworkdayjobs.com) —
-     the allowlist is the documented host SUFFIX, still exact (a wrong wdN
-     would 404 rather than hit a foreign API) */
-  workday: ["*.myworkdayjobs.com"]
-};
-
-const HOST_ALLOWED_RE = /^\*\.([a-z0-9.-]+)$/; // "*.suffix" pin
-
-function assertHostAllowed(provider: string, url: string): void {
-  const allowed = PROVIDER_HOSTS[provider];
-  if (!allowed) return;
-  const host = new URL(url).hostname.toLowerCase();
-  const ok = allowed.some((h) => {
-    const wc = HOST_ALLOWED_RE.test(h);
-    return wc ? host.endsWith(h.slice(1)) : h === host;
-  });
-  if (!ok) throw new Error(`host ${host} not allowed for provider ${provider}`);
-}
-
-function fetchJsonWith<T = unknown>(provider: string, url: string, init: { headers?: Record<string, string>; method?: string; body?: string }): Promise<T> {
-  assertHostAllowed(provider, url);
-  return safeFetch(url, init).then(async (res) => {
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json().catch(() => { throw new Error("invalid JSON from source"); })) as T;
-  });
-}
-
-async function fetchJson<T = unknown>(provider: string, url: string, headers?: Record<string, string>): Promise<T> {
-  return fetchJsonWith<T>(provider, url, { headers });
-}
-
-async function fetchText(url: string, headers?: Record<string, string>): Promise<{ ok: boolean; status: number; text: string }> {
-  const res = await safeFetch(url, { headers });
-  if (!res.ok) return { ok: false, status: res.status, text: "" };
-  return { ok: true, status: res.status, text: await readBodyText(res, 2_000_000) };
+function fetchJson<T = unknown>(provider: string, url: string, headers?: Record<string, string>): Promise<T> {
+  return fetchFeedJson<T>(provider, url, { headers });
 }
 
 /* best-effort per-user cap: 5 refreshes/min (clients refresh ~1/day) */
@@ -204,6 +163,7 @@ interface JobRow {
   salary: SalaryBand | null;
   company_size: string | null;
   posted_at: string | null;
+  meta?: { postedAtSource?: "first_published" };
 }
 
 interface EnrichConfig {
@@ -214,17 +174,11 @@ interface EnrichConfig {
 }
 
 async function fetchGreenhouse(board: string): Promise<{ company: string; jobs: unknown[] }> {
-  const info = await fetchJson<{ name?: string }>("greenhouse", `https://boards-api.greenhouse.io/v1/boards/${board}`).catch(() => null);
-  const company = (info?.name as string) ?? board;
-  const data = await fetchJson<{
-    jobs: { id: string | number; title: string; absolute_url: string; location?: { name?: string }; content?: string; updated_at?: string }[]
-  }>("greenhouse", `https://boards-api.greenhouse.io/v1/boards/${board}/jobs`);
-  const jobs = (data.jobs ?? []).map((j: {
-    id: string | number; title: string; absolute_url: string;
-    location?: { name?: string }; content?: string; updated_at?: string;
-  }) => {
-    const loc = j.location?.name ?? "";
-    const desc = `${j.title}\n${loc}\n${(j.content ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 6000)}`;
+  const { company, jobs: listings } = await fetchGreenhouseListings(board);
+  const jobs = listings.map(j => {
+    const loc = typeof j.location?.name === "string" ? j.location.name : "";
+    const content = typeof j.content === "string" ? j.content : "";
+    const desc = `${j.title}\n${loc}\n${content.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 6000)}`;
     return {
       externalId: String(j.id),
       title: j.title,
@@ -233,7 +187,8 @@ async function fetchGreenhouse(board: string): Promise<{ company: string; jobs: 
       remote: isRemoteText(loc),
       description: desc,
       url: j.absolute_url ?? "",
-      postedAt: j.updated_at ?? null,
+      postedAt: j.postedAt,
+      meta: j.meta,
       skills: extractSkills(j.title, desc),
       level: guessLevel(j.title),
       salary: extractSalary(desc),
@@ -273,13 +228,11 @@ async function fetchAshby(board: string): Promise<{ company: string; jobs: unkno
   return { company: board, jobs };
 }
 
-/* RSS feeds (Lane A) — We Work Remotely, Himalayas, or any public job RSS.
-   Config entry: rss:https://feed.example.com/jobs.rss. The feed title
-   becomes the company label; each <item> becomes one posting. */
+/* RSS Lane A: supported public publishers only. The feed title becomes the
+   company label; each <item> becomes a posting. */
 async function fetchRss(feedUrl: string): Promise<{ company: string; jobs: unknown[] }> {
-  const fetched = await fetchText(feedUrl);
-  if (!fetched.ok) throw new Error(`RSS feed returned HTTP ${fetched.status}`);
-  const xml = fetched.text;
+  const xml = await readBodyText(await requestFeed("rss", feedUrl));
+  if (!/<(?:rss|feed)\b/i.test(xml)) throw new Error("invalid RSS feed body");
   const title = feedTitle(xml);
   const company = (title || new URL(feedUrl).hostname.replace(/^www\./, "") || "RSS").slice(0, 60);
   const jobs = parseRss(xml).map((item, i) => {
@@ -362,33 +315,21 @@ function simpleHash(s: string): string {
    "tenant.wdN/site"); the POST endpoint comes from the REF itself, and NO
    full JD ships in the list payload — description stays title+location,
    honestly slim (the app's importPage re-reads the posting when needed). */
-function fetchWorkday(ref: string): Promise<{ company: string; jobs: unknown[] }> {
-  const plan = parseWorkdayRef(ref);
-  if (!plan) return Promise.reject(new Error(`bad workday board ref "${ref}" (expect tenant/site)`));
-  return fetchJsonWith<{ jobPostings?: Record<string, unknown>[] }>("workday", plan.apiUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Accept": "application/json" },
-    body: JSON.stringify({ appliedFacets: {}, limit: 20, offset: 0 }),
-  }).then((payload) => {
-    const base = ref.split("/")[0].replace(/\.wd[1-5]$/i, "");
-    return {
-      company: base,
-      jobs: parseWorkdayPostings(payload).map((p) => ({
-        externalId: `${plan.tenant}/${plan.site}/${p.externalId}`, // per-site unique like the engine's own dedupe
-        title: p.title,
-        company: base,
-        location: p.location,
-        remote: p.remote,
-        description: `${p.title}\n${p.location ?? ""}`.trim(),
-        url: p.url,
-        postedAt: p.postedAt,
-        skills: extractSkills(p.title, `${p.title}\n${p.location ?? ""}`),
+async function fetchWorkday(ref: string): Promise<{ company: string; jobs: unknown[] }> {
+  const { company, jobs } = await fetchWorkdayListings(ref);
+  return {
+    company,
+    jobs: jobs.map(p => {
+      const description = `${p.title}\n${p.location ?? ""}`.trim();
+      return {
+        ...p, company, description,
+        skills: extractSkills(p.title, description),
         level: guessLevel(p.title),
         salary: null,
         companySize: null,
-      })),
-    };
-  });
+      };
+    }),
+  };
 }
 
 async function fetchLever(org: string): Promise<{ company: string; jobs: unknown[] }> {
@@ -449,7 +390,7 @@ async function withRetry<T>(label: string, fn: () => Promise<T>, attempts = 2, b
    the owner can approve early or reject in the UI. Best-effort: a registry
    write failure must never fail the feed refresh. The identity (host/URL/
    label) is pure and deno-tested in _shared/applyBoards.ts. */
-async function registerApplyBoard(admin: ReturnType<typeof createClient>, board: ApplyBoardIdentity): Promise<void> {
+async function registerApplyBoard(admin: SupabaseClient, board: ApplyBoardIdentity): Promise<void> {
   try {
     /* the admin client's generics are untyped here (same as the jobs upsert
        below) — the rpc call is cast to a plain shape to keep deno check honest */
@@ -468,7 +409,7 @@ async function registerApplyBoard(admin: ReturnType<typeof createClient>, board:
   }
 }
 
-async function refreshAll(supabase: ReturnType<typeof createClient>, sources: { provider: string; board: string }[], enrich: EnrichConfig): Promise<{ added: number; updated: number; total: number; perSource: Record<string, number>; errors: Record<string, string> }> {
+async function refreshAll(supabase: SupabaseClient, sources: { provider: string; board: string }[], enrich: EnrichConfig): Promise<{ added: number; updated: number; total: number; perSource: Record<string, number>; errors: Record<string, string> }> {
   let added = 0;
   let updated = 0;
   let total = 0;
@@ -505,7 +446,9 @@ async function refreshAll(supabase: ReturnType<typeof createClient>, sources: { 
             level: (x.level as string | null) ?? null,
             salary: (x.salary as SalaryBand | null) ?? null,
             company_size: (x.companySize as string | null) ?? null,
-            posted_at: x.postedAt ? new Date(String(x.postedAt)).toISOString() : null
+            posted_at: x.postedAt ? new Date(String(x.postedAt)).toISOString() : null,
+            meta: src.provider === "greenhouse" && (x.meta as JobRow["meta"])?.postedAtSource === "first_published"
+              ? { postedAtSource: "first_published" } : {}
           };
         });
         /* compensation enrichment — only fills jobs the posting didn't price
@@ -528,6 +471,7 @@ async function refreshAll(supabase: ReturnType<typeof createClient>, sources: { 
           });
           console.log(`[jobs-fetch] enrichment → ${enriched}/${candidates.length} priced (cap ${cap})`);
         }
+        if (!rows.length) return { rows, addedHere: 0 };
         /* PostgREST upsert count = ALL affected rows, so measure new vs existing
            with a lightweight existence check to report honest added/updated */
         const { data: existingRows } = await supabase.from("jobs").select("external_id").eq("source", src.provider);
@@ -556,7 +500,7 @@ async function refreshAll(supabase: ReturnType<typeof createClient>, sources: { 
   return { added, updated, total, perSource, errors };
 }
 
-async function getConfig(admin: ReturnType<typeof createClient>): Promise<{ sources: { provider: string; board: string }[]; enrich: EnrichConfig }> {
+async function getConfig(admin: SupabaseClient): Promise<{ sources: { provider: string; board: string }[]; enrich: EnrichConfig }> {
   const { data: srcRow } = await admin.from("app_config").select("value").eq("key", "job_sources").maybeSingle();
   const v = srcRow?.value as { provider: string; board: string }[] | undefined;
   const { data: enRow } = await admin.from("app_config").select("value").eq("key", "job_salary_enrichment").maybeSingle();

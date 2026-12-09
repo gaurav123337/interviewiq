@@ -4,11 +4,11 @@
    behavior of safeFetch is covered by the client vitest corpus (same rules)
    and by live verification. */
 
-import { assertEquals, assert, assertFalse } from "jsr:@std/assert";
+import { assertEquals, assert, assertFalse, assertRejects } from "jsr:@std/assert";
 
 import {
   checkUrl, isBlockedHost, isIpv4Literal, isPrivateIpv4, isPrivateIpv6,
-  normalizeHost, parseIpv4, SafeFetchError
+  normalizeHost, parseIpv4, safeFetch, SafeFetchError
 } from "./safeFetch.ts";
 import { corsHeadersFor, originAllowed } from "./cors.ts";
 import { makeLimiter } from "./ratelimit.ts";
@@ -71,6 +71,54 @@ Deno.test("SafeFetchError is distinguishable", () => {
   const e = new SafeFetchError("blocked");
   assert(e instanceof Error);
   assertEquals(e.name, "SafeFetchError");
+});
+
+/* Network behavior uses fixed response and resolver fixtures, never real hosts. */
+async function withFakeNetwork(run: () => Promise<void>, send: typeof fetch, resolve: (host: string, kind: "A" | "AAAA") => Promise<string[]>) {
+  const originalFetch = globalThis.fetch;
+  const originalResolve = Deno.resolveDns;
+  Object.assign(globalThis, { fetch: send });
+  Object.assign(Deno, { resolveDns: resolve });
+  try { await run(); }
+  finally {
+    Object.assign(globalThis, { fetch: originalFetch });
+    Object.assign(Deno, { resolveDns: originalResolve });
+  }
+}
+
+Deno.test("a pinned feed request sends its JSON POST body without following redirects", async () => {
+  const url = "https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs";
+  const options = { headers: { "Content-Type": "application/json" }, method: "POST", body: '{"limit":20}', maxRedirects: 0 };
+  const sent: RequestInit[] = [];
+  await withFakeNetwork(async () => {
+    await assertRejects(() => safeFetch(url, options), SafeFetchError, "too many redirects");
+  }, async (_url, init) => {
+    sent.push(init ?? {});
+    return new Response(null, { status: 307, headers: { Location: "/other" } });
+  }, async (_host, kind) => kind === "A" ? ["8.8.8.8"] : []);
+  assertEquals(sent.map(r => [r.method, r.body, r.redirect]), [["POST", '{"limit":20}', "manual"]]);
+});
+
+Deno.test("an allowlisted fetch refuses an off-list redirect before any second DNS lookup", async () => {
+  const resolved = new Set<string>();
+  const options = { maxRedirects: 2, allowDestination: (url: URL) => url.hostname === "boards-api.greenhouse.io" };
+  await withFakeNetwork(async () => {
+    await assertRejects(() => safeFetch("https://boards-api.greenhouse.io/v1/boards/acme/jobs", options), SafeFetchError, "destination not allowed");
+  }, async () => new Response(null, { status: 302, headers: { Location: "https://other.example.test/jobs" } }),
+  async (host, kind) => {
+    resolved.add(host);
+    return kind === "A" ? ["8.8.8.8"] : [];
+  });
+  assertEquals([...resolved], ["boards-api.greenhouse.io"]);
+});
+
+Deno.test("an allowlisted host must not resolve to any reserved address", async () => {
+  for (const [kind, blocked] of [["A", "192.88.99.1"], ["AAAA", "::ffff:a00:1"], ["AAAA", "3fff::1"]] as const) {
+    await withFakeNetwork(async () => {
+      await assertRejects(() => safeFetch("https://boards-api.greenhouse.io/v1/boards/acme/jobs"), SafeFetchError, "resolves to blocked address");
+    }, async () => { throw new Error("unsafe destination reached fetch"); },
+    async (_host, record) => record === "A" ? ["8.8.8.8", ...(kind === "A" ? [blocked] : [])] : [blocked]);
+  }
 });
 
 Deno.test("cors allows only known origins", () => {

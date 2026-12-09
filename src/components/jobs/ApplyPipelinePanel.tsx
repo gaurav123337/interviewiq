@@ -21,17 +21,26 @@ const TASK_LABELS: Record<PipelineTaskStatus, string> = {
 };
 interface Snapshot { agents: PipelineAgent[]; settings: PipelineSettingsRecord; runs: PipelineRun[]; tasks: PipelineTask[]; sessions: PipelineSession[] }
 interface PrivateSnapshot { profile: PipelineProfile | null; answers: PipelineAnswer[]; answersRevision: number; questions: PipelineQuestion[]; boards: PipelineBoard[]; learning: PipelineLearning | null; learningError: string | null }
-export default function ApplyPipelinePanel({ canRun }: { canRun: boolean }) {
+interface PostingSelection { url: string; requestId: number }
+interface PipelinePanelProps { canRun: boolean; postingSelection?: PostingSelection; onMatchingChanged?: () => void }
+
+export default function ApplyPipelinePanel(props: PipelinePanelProps) {
   const [account, setAccount] = useState(() => ({ id: getCloudState().user?.id ?? null, version: 0 }));
   useEffect(() => subscribeCloud(state => setAccount(previous => {
     const id = state.user?.id ?? null;
     return id === previous.id ? previous : { id, version: previous.version + 1 };
   })), []);
   if (!account.id) return <section className={`${cardCls} mt-5 p-5`} aria-label="Application pipeline"><h3 className="text-[15px] font-bold">Your autonomous application pipeline</h3><p className="mt-1 text-[12px] text-fnt">Sign in to confirm your own profile and manage a paired local worker. No application has been requested.</p></section>;
-  return <AccountPipeline key={`${account.id}:${account.version}`} userId={account.id} canRun={canRun} />;
+  return <AccountPipeline key={`${account.id}:${account.version}`} userId={account.id} {...props} />;
 }
-function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }) {
+function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }: PipelinePanelProps & { userId: string }) {
   const [open, setOpen] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!postingSelection || !canRun) return;
+    setOpen(true);
+    heading.current?.focus();
+  }, [postingSelection, canRun]);
   const [bindingId, setBindingId] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [privateData, setPrivateData] = useState<PrivateSnapshot | null>(null);
@@ -210,6 +219,7 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
     await operation(client => client.confirmProfile({ ...input, expectedRevision: profileBase?.revision ?? null }), () => "Profile confirmed. Previous saved answers and pending approvals were invalidated; review new questions before resuming.", false, saved => {
       setPrivateData(previous => previous ? { ...previous, profile: saved, learning: null } : null);
       setProfileDirty(false); setEditingProfile(false);
+      onMatchingChanged?.();
     }, 'profile');
   };
   const requestRun = async () => {
@@ -228,7 +238,7 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
   const status = !snapshot ? (error ? 'Status unavailable' : 'Checking your setup…') : !hasPairedComputer ? (pairingRevoked ? 'Previous computer pairing revoked' : 'No computer paired yet') : readiness?.label ?? 'Select your local agent';
   return <section className={`${cardCls} mt-5 overflow-hidden`} aria-label="Application pipeline">
     <div className="flex flex-wrap items-center justify-between gap-2 p-5">
-      <div><h3 className="text-lg font-bold">Application setup</h3><p className="mt-1 text-sm text-fnt">Choose a computer, review your resume, then set your preferences. Saving adds your details to your account. It does not submit a job application.</p></div>
+      <div><h3 ref={heading} tabIndex={-1} className="text-lg font-bold">Application setup</h3><p className="mt-1 text-sm text-fnt">Choose a computer, review your resume, then set your preferences. Saving adds your details to your account. It does not submit a job application.</p></div>
       <button type="button" className={btnGhost + btnSm} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close pipeline controls" : "Open pipeline controls"}</button>
       <div className="w-full text-[12px] text-mut" role="status">{status}</div>
       {!canRun && <p className="w-full text-[12px] text-warn">Auto-apply access is inactive. You can still inspect your data, cancel queued runs, pause an agent and revoke saved answers.</p>}
@@ -280,12 +290,14 @@ function AccountPipeline({ userId, canRun }: { userId: string; canRun: boolean }
                 setSnapshot(previous => previous ? { ...previous, settings: saved } : null);
                 setPrivateData(previous => previous ? { ...previous, learning: null } : null);
                 setSettingsDirty(false); setEditingSettings(false);
+                onMatchingChanged?.();
               }, 'preferences'); }} /> : <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-base font-bold">Job preferences</h4>
                 <p className="mt-1 text-sm text-fnt">{!snapshot.settings.data.enabled ? 'Not enabled. You can set this up after reviewing your resume.' : snapshot.settings.data.autoSubmit ? 'Auto-submit eligible matches · Your permission for similar jobs on each site is still required.' : 'Review matches myself · No automatic submission.'}</p></div>
                 <button type="button" className={btnGhost + btnSm} onClick={() => setEditingSettings(true)}>Edit preferences</button></div>}
           </div>
         </>}
-        {privateData && selectedAgent && canRun && <PipelineExactPosting key={bindingId} agentLabel={selectedAgent.label} busy={busy} canQueue={runnable}
+        {postingSelection && !selectedAgent && canRun && <p className="text-sm text-fnt">Choose a paired computer to preview the selected Greenhouse posting. Nothing was queued.</p>}
+        {privateData && selectedAgent && canRun && <PipelineExactPosting key={`${bindingId}:${postingSelection?.requestId ?? 0}`} initialUrl={postingSelection?.url} agentLabel={selectedAgent.label} busy={busy} canQueue={runnable}
           profileRevision={ownProfile?.revision} settingsRevision={snapshot.settings.revision} answersRevision={ownProfile?.answersRevision}
           onImport={url => operation(client => client.importExactJob(url, bindingId), () => "Exact posting saved for preview. Nothing was queued.")}
           onSwitch={post => operation(async client => {

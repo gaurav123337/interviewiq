@@ -204,7 +204,7 @@ export interface ScanOptions {
     fetch/safety error — the caller converts that into "pending". */
 export async function scanRemote(url: string, opts: ScanOptions = {}): Promise<ContentScanResult> {
   const fetchImpl = opts.fetchImpl ?? ((u: string, init?: RequestInit) =>
-    safeFetch(u, { ...(init ?? {}), timeoutMs: opts.timeoutMs ?? 12_000 }));
+    safeFetch(u, { headers: init?.headers, timeoutMs: opts.timeoutMs ?? 12_000 }));
   const res = await fetchImpl(url, {
     redirect: "manual",
     headers: {

@@ -7,9 +7,9 @@ import { COMPANIES, companyById } from "../../data";
 import { COMPANY_FREQ, problemsForCompany } from "../../data/codingCompanies";
 import { cloudFnHeaders } from "../../services/cloud";
 import { CONFIG } from "../../config";
-import { getCareerProfile, indiaDigest, lastJobsRefresh, listJobs, rankCompanies, recommendationsDigest, refreshJobs } from "../../services/jobs";
+import { getCareerProfile, indiaDigest, listJobs, rankCompanies, recommendationsDigest } from "../../services/jobs";
 import { applyDigest } from "../../services/applyTrack";
-import { saveJobSalaryEnrichment, saveRemoteConfig, getLastJobsFetchReport, type JobsFetchReport } from "../../services/admin";
+import { saveJobSalaryEnrichment, saveRemoteConfig } from "../../services/admin";
 import { type RemoteConfig } from "../../services/remoteConfig";
 
 import { adminListUsers } from "../../services/admin";
@@ -312,47 +312,8 @@ export const ConfigSection = memo(function ConfigSection({ config, setConfig, bu
   const [jobsSources, _setJobsSources] = useState<string>(() =>
     (config.jobs?.sources ?? []).map(s => `${s.provider}:${s.board}`).join("\n")
   );
-  /* last refresh report — per-source counts + failures, so a broken board
-     surfaces here instead of only in the function logs */
-  const [jobsReport, setJobsReport] = useState<JobsFetchReport | null>(null);
-  const [_jobsReportErr, setJobsReportErr] = useState<string | null>(null);
-  const [jobsRefreshing, setJobsRefreshing] = useState(false);
-  const loadJobsReport = async () => {
-    try {
-      setJobsReport(await getLastJobsFetchReport());
-      setJobsReportErr(null);
-    } catch (e) {
-      setJobsReportErr((e as Error).message || "Failed to load refresh report");
-    }
-  };
-  useEffect(() => { void loadJobsReport(); }, []);
-  /* self-heal on view — if the feed is older than the auto-refresh interval,
-     kick a refresh right here (same rule as the Jobs page), so stale data
-     fixes itself instead of waiting for the next scheduled run */
-  useEffect(() => {
-    if (!jobsReport) return;
-    const hours = Math.max(1, Math.round(jobsHours) || 24);
-    const stale = Date.now() - new Date(jobsReport.ran_at).getTime() > hours * 3_600_000
-      && Date.now() - lastJobsRefresh() > hours * 3_600_000;
-    if (stale) void runJobsRefresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobsReport]);
-  const runJobsRefresh = async () => {
-    if (jobsRefreshing) return;
-    setJobsRefreshing(true);
-    try {
-      const r = await refreshJobs();
-      const fails = Object.keys(r.errors);
-      toast(fails.length
-        ? `🩺 Feed self-healed — ${r.total} jobs (${r.added} new), ⚠️ ${fails.length} source${fails.length > 1 ? "s" : ""} still failing: ${fails.join(", ")}`
-        : `🩺 Feed self-healed — ${r.total} jobs (${r.added} new), all sources clean`);
-      await loadJobsReport();
-    } catch (e) {
-      toast("✗ " + ((e as Error).message || "Refresh failed"));
-    } finally {
-      setJobsRefreshing(false);
-    }
-  };
+  /* The JobFeedCard is the sole reader of refresh reports and owner of the
+     stale-report refresh effect. */
   /* compensation enrichment — provider + country for jobs the posting didn't price */
   const [enrProvider, _setEnrProvider] = useState<string>(() => config.jobs?.salaryEnrichment?.provider ?? "none");
   const [enrCountry, _setEnrCountry] = useState<string>(() => config.jobs?.salaryEnrichment?.country ?? "us");

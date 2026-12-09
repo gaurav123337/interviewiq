@@ -6,7 +6,7 @@ const REASONS: Record<string, string> = {
   confirmed_profile_required: "Confirm your résumé facts in Application setup before matching.",
   approved_resume_required: "Approve the exact résumé you want to use.",
   confirmed_skills_required: "No confirmed skills could be matched. Check your profile and the posting.",
-  posting_age_unknown_or_stale: "The posting date is unknown or outside your age limit. Review it on Greenhouse.",
+  posting_age_unknown_or_stale: "The posting date is unknown or outside your age limit. Check the original posting.",
   role_filter: "The title does not match your saved roles.",
   location_filter: "The location does not match your preferences.",
   country_filter: "The country is unknown or outside your preferences.",
@@ -21,14 +21,18 @@ const REASONS: Record<string, string> = {
   additional_factual_review_required: "Some requirements or preferences need human review. A score alone does not authorize submission."
 };
 
-export function PipelineExactPosting({ agentLabel, busy, canQueue, profileRevision, settingsRevision, answersRevision, onImport, onSwitch, onQueue }: {
-  agentLabel: string; busy: boolean; canQueue: boolean; profileRevision?: number; settingsRevision: number; answersRevision?: number;
+export function matchReason(code: string): string {
+  return Object.prototype.hasOwnProperty.call(REASONS, code) ? REASONS[code] : "This posting needs manual review before it can be used.";
+}
+
+export function PipelineExactPosting({ agentLabel, busy, canQueue, profileRevision, settingsRevision, answersRevision, initialUrl, onImport, onSwitch, onQueue }: {
+  agentLabel: string; busy: boolean; canQueue: boolean; profileRevision?: number; settingsRevision: number; answersRevision?: number; initialUrl?: string;
   onImport: (url: string) => Promise<ExactPostingPreview | null>;
   onSwitch: (post: ExactPostingPreview) => Promise<ExactPostingPreview | null>;
   onQueue: (post: ExactPostingPreview, mode: "review" | "auto", approvalId: string) => Promise<PipelineRun | null>;
 }) {
   const id = useId();
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(initialUrl ?? "");
   const [post, setPost] = useState<ExactPostingPreview | null>(null);
   const [mode, setMode] = useState<"review" | "auto">("review");
   const [confirm, setConfirm] = useState(false);
@@ -49,7 +53,7 @@ export function PipelineExactPosting({ agentLabel, busy, canQueue, profileRevisi
       <p>Confirmed skill match: {post.score === null ? "Not scored" : `${post.score}%`} · Computer: {agentLabel} · Résumé revision: {post.profileRevision ?? "not confirmed"}</p>
       {!!post.matched.length && <p>Matched: {post.matched.map(group => group.join(" or ")).join(", ")}</p>}
       {!!post.missing.length && <p>Missing or unconfirmed: {post.missing.map(group => group.join(" or ")).join(", ")}</p>}
-      {post.reason && <p className="text-warn">{REASONS[post.reason] ?? "This posting needs manual review before it can be used."}</p>}
+      {post.reason && <p className="text-warn">{matchReason(post.reason)}</p>}
       {stale && <p className="text-warn">Your profile, preferences or answers changed. Preview again before approving.</p>}
       {post.state === "shortlist" && post.needsExactSwitch && !stale && <div className="space-y-2">
         <p>To approve individual postings on this PC, switch it to exact postings only. If a broad run is still active, finish or cancel it in Task timeline first. Switching stops future broad runs on this PC without cancelling anything.</p>

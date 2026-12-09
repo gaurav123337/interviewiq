@@ -1,17 +1,8 @@
+import { parseGreenhousePostingUrl } from "./greenhousePostingUrl.ts";
 import { stripHtml } from "./importPage.ts";
 import { readBodyText, safeFetch } from "./safeFetch.ts";
 
 const API = "https://boards-api.greenhouse.io/v1/boards";
-
-function posting(raw: unknown) {
-  if (typeof raw !== "string" || raw.length > 2048) return null;
-  let url: URL;
-  try { url = new URL(raw); } catch { return null; }
-  if (url.protocol !== "https:" || url.port || url.username || url.password || !["boards.greenhouse.io", "job-boards.greenhouse.io"].includes(url.hostname)) return null;
-  const match = /^\/([a-z0-9_-]{1,100})\/jobs\/([1-9][0-9]{0,14})\/?$/.exec(url.pathname);
-  if (!match) return null;
-  return { board: match[1], externalId: match[2], url: `${url.origin}/${match[1]}/jobs/${match[2]}` };
-}
 
 function text(value: unknown, max: number): string {
   return typeof value === "string" ? stripHtml(stripHtml(value)).slice(0, max) : "";
@@ -23,7 +14,7 @@ export class ExactGreenhouseError extends Error {
 }
 
 export async function loadExactGreenhouse(raw: string, request = safeFetch) {
-  const target = posting(raw);
+  const target = parseGreenhousePostingUrl(raw, true);
   if (!target) throw new ExactGreenhouseError("Paste the direct HTTPS link to one Greenhouse job posting.", 400);
   const options = { timeoutMs: 8000, maxRedirects: 0 };
   const boardUrl = `${API}/${target.board}`;
@@ -39,7 +30,8 @@ export async function loadExactGreenhouse(raw: string, request = safeFetch) {
     } catch { throw new ExactGreenhouseError("Greenhouse returned an unreadable posting.", 502); }
   }
   const data = await get(`${boardUrl}/jobs/${target.externalId}`, 300_000);
-  const canonical = posting(data.absolute_url);
+  // Even when the input was an alias, the provider must attest a public posting URL.
+  const canonical = parseGreenhousePostingUrl(data.absolute_url);
   if (String(data.id) !== target.externalId || canonical?.board !== target.board || canonical.externalId !== target.externalId) {
     throw new ExactGreenhouseError("Greenhouse returned a different posting identity.", 502);
   }

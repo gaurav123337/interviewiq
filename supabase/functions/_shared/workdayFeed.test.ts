@@ -32,25 +32,64 @@ Deno.test("prose age stamps become honest hour estimates", () => {
 
 Deno.test("postings parse: identity, location, remote, estimated posted_at", () => {
   const now = 1_700_000_000_000;
+  const plan = parseWorkdayRef("wd/External");
+  assert(plan !== null);
   const rows = parseWorkdayPostings(
     {
       jobPostings: [
-        { title: "Senior Software Engineer", externalId: "R1724210-1", locationsText: "San Francisco, United States", postedOn: "Posted Today", canonicalPostingUrl: "https://x.wd1.myworkdayjobs.com/en-US/External/job/Senior_R1724210-1" },
-        { title: "Backend Engineer", externalId: "R1723999", locationsText: "Remote - India", postedOn: "Posted 30+ Days Ago" },
-        { title: "No id (skip)", externalId: "" },
+        { title: "Senior Software Engineer", externalId: "R1724210-1", locationsText: "San Francisco, United States", postedOn: "Posted Today", canonicalPostingUrl: "https://wd.wd1.myworkdayjobs.com/en-US/External/job/Senior_R1724210-1" },
+        { title: "Backend Engineer", externalId: "R1723999", locationsText: "Remote - India", postedOn: "Posted 30+ Days Ago", externalPath: "/job/Backend_R1723999" },
+        { title: "No posting path (skip)", externalId: "3" },
       ],
     },
-    { now }
+    { now, plan }
   );
   assertEquals(rows.length, 2);
   assertEquals(rows[0].externalId, "R1724210-1");
-  assertEquals(rows[0].url, "https://x.wd1.myworkdayjobs.com/en-US/External/job/Senior_R1724210-1");
+  assertEquals(rows[0].url, "https://wd.wd1.myworkdayjobs.com/en-US/External/job/Senior_R1724210-1");
   assertEquals(rows[0].postedAt, new Date(now).toISOString()); // posted today
   assertEquals(rows[1].remote, true);
   assertEquals(rows[1].postedAt, new Date(now - 30 * 24 * 3_600_000).toISOString());
 });
 
-Deno.test("an unparsable payload yields zero rows (scrape fallback upstream)", () => {
-  assertEquals(parseWorkdayPostings(null), []);
-  assertEquals(parseWorkdayPostings({ total: 5 }), []);
+Deno.test("CXS uses externalPath as the posting identity when externalId is absent", () => {
+  const plan = parseWorkdayRef("mastercard/CorporateCareers");
+  assert(plan !== null);
+  const externalPath = "/job/Pune-India/Senior-Software-Engineer_R1724210-1";
+  const rows = parseWorkdayPostings({ jobPostings: [
+    { title: "Senior Software Engineer", externalPath, bulletFields: ["R1724210-1"], locationsText: "Pune, India", postedOn: "Posted Today" },
+  ] }, { now: 1_700_000_000_000, plan });
+  assertEquals(rows, [{
+    externalId: externalPath,
+    title: "Senior Software Engineer",
+    location: "Pune, India",
+    remote: false,
+    url: "https://mastercard.wd1.myworkdayjobs.com/en-US/CorporateCareers/job/Pune-India/Senior-Software-Engineer_R1724210-1",
+    postedAt: "2023-11-14T22:13:20.000Z",
+  }]);
+});
+
+Deno.test("Workday drops misdirected URLs without discarding good siblings", () => {
+  const plan = parseWorkdayRef("mastercard/CorporateCareers");
+  assert(plan !== null);
+  const rows = parseWorkdayPostings({ jobPostings: [
+    { title: "Not this tenant", externalId: "1", canonicalPostingUrl: "https://other.wd1.myworkdayjobs.com/CorporateCareers/job/Not-this-board" },
+    { title: "Wrong site", externalId: "2", canonicalPostingUrl: "https://mastercard.wd1.myworkdayjobs.com/Other/job/Not-this-board" },
+    { title: "Wrong protocol", externalId: "3", canonicalPostingUrl: "file:///job/not-a-web-page" },
+    { title: "Not a posting path", externalId: "4", externalPath: "/job/../other" },
+    { title: "Good canonical", externalId: "5", canonicalPostingUrl: "https://mastercard.wd1.myworkdayjobs.com/en-US/CorporateCareers/job/Engineer_R5" },
+  ] }, { plan });
+  assertEquals(rows.map(r => r.externalId), ["5"]);
+});
+
+Deno.test("Workday treats extreme age stamps as unknown rather than crashing the board", () => {
+  assertEquals(proseAgeToHours("  Posted Yesterday  "), 24);
+  assertEquals(proseAgeToHours("Posted 99999999999999999999 Days Ago"), null);
+});
+
+Deno.test("the parser never manufactures rows for an absent postings array", () => {
+  const plan = parseWorkdayRef("mastercard/CorporateCareers");
+  assert(plan !== null);
+  assertEquals(parseWorkdayPostings(null, { plan }), []);
+  assertEquals(parseWorkdayPostings({ total: 5 }, { plan }), []);
 });

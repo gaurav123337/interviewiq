@@ -12,6 +12,16 @@ export interface ExactPostingPreview {
   autoAllowed: boolean; needsExactSwitch: boolean;
 }
 
+export type ShortlistState = ExactPostingPreview["state"];
+export interface VerifiedJobMatch {
+  id: string; job: PipelineJob; state: ShortlistState; score: number | null; reason: string | null; matched: string[][]; missing: string[][];
+}
+export interface VerifiedJobShortlist {
+  state: "ready" | "setup_required" | "unavailable"; scanned: number; hasMore: boolean;
+  profileRevision: number | null; settingsRevision: number | null; items: VerifiedJobMatch[];
+}
+export interface SavedReviewPosting { id: string; portal: "linkedin" | "naukri"; jobUrl: string; savedAt: string }
+
 export type AnswerScope = "global" | "country" | "employer" | "portal" | "application";
 export interface FactScope { country?: string; employer?: string; portal?: string; application?: string }
 export interface VerifiedFact { value: string | number | boolean | string[]; source: "user"; confirmedAt: string; scope?: FactScope; validUntil?: string }
@@ -350,6 +360,8 @@ export function createPipelineClient(userId: string) {
       if (name === "learning.grant" && /grant_not_eligible|insufficient.*(?:feedback|receipt)|graduation.*(?:denied|ineligible)/.test(message)) fail("This scope is not eligible for autonomy. The server requires three distinct current apply-similar preferences and two worker-observed manual receipts for the same portal and revisions. Self-reports do not count.");
       if (learningAction && /(?:factual|match)_veto|manual_only|core_gap|missing_core/.test(message)) fail("Factual requirements still block this action. Preferences and question answers cannot override verified skill or safety gaps.");
       if (/not[ _]entitled|entitlement_required/.test(message)) fail("Auto-apply access is required to start or change the pipeline. You can still cancel runs and revoke answers.");
+      if (name === "feed.review.save" && code === "22023") fail("Paste the direct HTTPS link to one LinkedIn or Naukri posting, not a search page.");
+      if (name.startsWith("feed.") && /unsupported[ _]action|unknown[ _]action/.test(message)) fail("Verified job discovery is unavailable. No application was requested.");
       if (name.startsWith("exact.") && /unsupported action|unknown action/.test(message)) fail("Exact posting runs are unavailable. No application was requested.");
       if (/resolve outstanding broad work/.test(message)) fail("Cancel or finish the existing broad run in Task timeline before switching this computer.");
       if (/exact postings only|exact-only first/.test(message)) fail("This computer must use its exact-posting controls. Reload to check its run scope.");
@@ -473,6 +485,37 @@ export function createPipelineClient(userId: string) {
     if (object(result.run).scope !== "exact" || run.bindingId !== post.bindingId || run.mode !== mode || run.taskCount !== 1 || run.candidateCount !== 1) return fail();
     return run;
   }
+  async function listVerifiedShortlist(): Promise<VerifiedJobShortlist> {
+    const result = await action("feed.shortlist");
+    const revision = (value: unknown) => value === null ? null : integer(value, 1);
+    const groups = (value: unknown) => Array.isArray(value) && value.length <= 200 ? value.map(group => strings(group, 100)) : fail();
+    return {
+      state: oneOf(result.state, ["ready", "setup_required", "unavailable"] as const),
+      scanned: integer(result.scanned, 0, 100), hasMore: bool(result.hasMore),
+      profileRevision: revision(result.profileRevision), settingsRevision: revision(result.settingsRevision),
+      items: rows(result.items, raw => {
+        const row = object(raw); owner(row, userId);
+        const postingId = text(row.id, 20, 1);
+        if (!/^[1-9][0-9]*$/.test(postingId)) return fail();
+        return { id: postingId, job: jobRow(row.job), state: oneOf(row.state, ["shortlist", "needs_review", "rejected"] as const),
+          score: row.score === null ? null : integer(row.score, 0, 100), reason: nullableText(row.reason, 200),
+          matched: groups(row.matched), missing: groups(row.missing) };
+      }, userId)
+    };
+  }
+  function savedReviewRow(raw: unknown): SavedReviewPosting {
+    const row = object(raw); owner(row, userId);
+    const portal = oneOf(row.portal, ["linkedin", "naukri"] as const);
+    const jobUrl = publicUrl(row.jobUrl), url = new URL(jobUrl);
+    if (![`${portal}.com`, `www.${portal}.com`].includes(url.hostname) || url.port || url.search || url.hash) return fail();
+    return { id: id(row.id), portal, jobUrl, savedAt: date(row.savedAt) };
+  }
+  async function listSavedReviewPostings() {
+    return rows((await action("feed.review.list")).items, savedReviewRow, userId);
+  }
+  async function saveReviewPosting(url: string) {
+    return savedReviewRow((await action("feed.review.save", { url: text(url.trim(), 2048, 1) })).item);
+  }
   async function listRuns() { return rows((await action("run.list", { limit: 50 })).runs, runRow, userId); }
   async function cancelRun(runId: string) {
     const selected = id(runId), run = runRow((await action("run.cancel", { runId: selected })).run, userId);
@@ -564,6 +607,7 @@ export function createPipelineClient(userId: string) {
   }
   return { dispose, check, importDraft, getProfile, confirmProfile, getSettings, putSettings, listAnswers, revokeAnswer,
     listQuestions, answerQuestion, listBoards, addBoard, requestRun, importExactJob, previewExactPosting, switchToExactOnly, queueExactPosting, listRuns, cancelRun, listTasks, listAgents, listSessions, requestCommand,
-    listLearning, recordMatchFeedback, answerMatchQuestion, reportManualApplication, revokeLearning, grantMatchAutonomy };
+    listLearning, recordMatchFeedback, answerMatchQuestion, reportManualApplication, revokeLearning, grantMatchAutonomy,
+    listVerifiedShortlist, listSavedReviewPostings, saveReviewPosting };
 }
 export type PipelineClient = ReturnType<typeof createPipelineClient>;

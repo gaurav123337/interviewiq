@@ -54,6 +54,7 @@ interface DbJobRow {
   salary: { min: number; max: number; currency: string } | null;
   company_size: string | null;
   posted_at: string | null;
+  meta?: { postedAtSource?: unknown } | null;
 }
 
 const toJobPosting = (r: DbJobRow): JobPosting => ({
@@ -70,7 +71,9 @@ const toJobPosting = (r: DbJobRow): JobPosting => ({
   level: r.level ?? null,
   salary: r.salary ?? null,
   companySize: r.company_size ?? null,
-  postedAt: r.posted_at
+  postedAt: r.source !== "greenhouse" || r.meta?.postedAtSource === "first_published" ? r.posted_at : null,
+  ...(r.source === "greenhouse" && r.posted_at && r.meta?.postedAtSource === "first_published"
+    ? { postedAtSource: "first_published" as const } : {})
 });
 
 /** Locally-imported jobs (user pasted the URL) — never part of the public
@@ -87,16 +90,51 @@ export function addImportedJob(job: JobPosting): JobPosting[] {
   return next;
 }
 
-const JOB_SELECT = "source, external_id, title, company, location, remote, description, url, skills, level, salary, company_size, posted_at";
+const JOB_SELECT = "source, external_id, title, company, location, remote, description, url, skills, level, salary, company_size, posted_at, meta";
 
 /** How many of the 80 cached slots each source can claim. */
 const JOBS_PER_SOURCE = 40;
 const JOBS_CAP = 80;
 
-/** The feed's source types — the `source` column values jobs-fetch writes,
-    plus "playwright" from the Playwright pipeline (Phase 4 Item C; the host
-    rides in external_id/meta so the exact-match reads work). */
-export const FEED_SOURCES = ["greenhouse", "ashby", "lever", "remoteok", "rss", "playwright"];
+/** Exact job source ids, including the Workday CXS and Playwright collectors. */
+export const FEED_SOURCES = ["greenhouse", "ashby", "lever", "workday", "remoteok", "rss", "playwright"];
+
+export interface JobFeedStatus {
+  source: string;
+  state: "healthy" | "empty" | "failed" | "stale" | "unknown";
+  attemptedAt: string | null;
+  succeededAt: string | null;
+}
+
+function isFeedState(value: unknown): value is JobFeedStatus["state"] {
+  return value === "healthy" || value === "empty" || value === "failed" || value === "stale" || value === "unknown";
+}
+
+const timestamp = (value: unknown): string | null =>
+  typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null;
+
+/** Only the sanitized RPC is usable by this view. Offline, denied or not yet
+    migrated means status is unavailable, never an admin table fallback. */
+export async function getJobFeedStatus(): Promise<JobFeedStatus[]> {
+  try {
+    const client = await getSupabaseClient();
+    if (!client) return [];
+    const { data, error } = await client.rpc("job_feed_status");
+    if (error || !Array.isArray(data)) {
+      console.warn("[job feed] status unavailable; skipping");
+      return [];
+    }
+    return data.flatMap((value: unknown) => {
+      if (!value || typeof value !== "object") return [];
+      const { source, state, attemptedAt, succeededAt } = value as Record<string, unknown>;
+      if (typeof source !== "string" || !FEED_SOURCES.includes(source) || !isFeedState(state)) return [];
+      return [{ source, state, attemptedAt: timestamp(attemptedAt), succeededAt: timestamp(succeededAt) }];
+    });
+  } catch {
+    console.warn("[job feed] status unavailable; skipping");
+    return [];
+  }
+}
 
 /** Pull the latest feed from the cloud (jobs are public-read) with one
     newest-first query PER source, so every board gets a fair share. */
@@ -107,7 +145,7 @@ export async function loadJobsFromCloud(): Promise<JobPosting[]> {
     client.from("jobs")
       .select(JOB_SELECT)
       .eq("source", source)
-      .order("posted_at", { ascending: false })
+      .order("posted_at", { ascending: false, nullsFirst: false })
       .limit(JOBS_PER_SOURCE)
   ));
   /* true round-robin: interleave one job from each source per pass */
@@ -157,6 +195,11 @@ export async function refreshJobs(): Promise<{ added: number; updated: number; t
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((body as { error?: string }).error ?? "Refresh failed");
+  const errors = (body as { errors?: Record<string, string> }).errors ?? {};
+  const perSource = Object.keys((body as { perSource?: Record<string, number> }).perSource ?? {});
+  if (perSource.length && perSource.every(source => Object.prototype.hasOwnProperty.call(errors, source))) {
+    throw new Error("No job source refreshed. Showing cached postings.");
+  }
   await loadJobsFromCloud();
   markJobsRefreshed();
   return {

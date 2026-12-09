@@ -36,8 +36,43 @@ export interface JobsFetchReport {
   added: number;
   updated: number;
   total: number;
-  per_source: Record<string, number>;
-  errors: Record<string, string>;
+  per_source: unknown;
+  errors: unknown;
+}
+
+export interface JobFetchSourceResult {
+  source: string;
+  state: "healthy" | "empty" | "failed" | "unknown";
+  found: number | null;
+  error: string | null;
+}
+
+function objectRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** Admin-only detail. ATS reports are keyed by board; the browser collector
+    writes an array of target results. Zero jobs is not itself a failure. */
+export function classifyJobsFetchReport(report: Pick<JobsFetchReport, "per_source" | "errors">): JobFetchSourceResult[] {
+  const errors = new Map(Object.entries(objectRecord(report.errors)));
+  const rows = new Map<string, { found: unknown; error?: unknown }>();
+  if (Array.isArray(report.per_source)) {
+    for (const value of report.per_source) {
+      const { targetId, found, error } = objectRecord(value);
+      if (typeof targetId === "string" && targetId.trim()) rows.set(targetId, { found, error });
+    }
+  } else {
+    for (const [source, found] of Object.entries(objectRecord(report.per_source))) rows.set(source, { found });
+  }
+  for (const source of errors.keys()) {
+    if (!rows.has(source)) rows.set(source, { found: null });
+  }
+  return [...rows].map(([source, row]) => {
+    const found = typeof row.found === "number" && Number.isSafeInteger(row.found) && row.found >= 0 ? row.found : null;
+    const error = [row.error, errors.get(source)].find((value): value is string => typeof value === "string" && !!value.trim()) ?? null;
+    const state = error ? "failed" : found === null ? "unknown" : found > 0 ? "healthy" : "empty";
+    return { source, state, found, error };
+  });
 }
 
 export async function getLastJobsFetchReport(): Promise<JobsFetchReport | null> {
