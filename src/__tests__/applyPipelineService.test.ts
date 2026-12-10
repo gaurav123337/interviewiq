@@ -17,6 +17,7 @@ function builder(promise: Promise<unknown>) {
   return { setHeader: (key: string, value: string) => { state.headers.push([key, value]); return { abortSignal: (signal: AbortSignal) => { state.signals.push(signal); return promise; } }; } };
 }
 const client = { rpc: state.rpc, auth: { getSession: state.session }, from: state.from };
+function respond(data: unknown, error: unknown = null) { state.rpc.mockImplementation(() => builder(Promise.resolve({ data, error }))); }
 beforeEach(() => {
   vi.clearAllMocks(); state.user = { id: USER_A }; state.listeners.clear(); state.headers.length = 0; state.signals.length = 0;
   state.client.mockReset().mockResolvedValue(client);
@@ -83,6 +84,35 @@ describe("pipeline request account fencing", () => {
     raw.job.salary.min = 200000;
     await expect(api.listTasks()).rejects.toThrow(/invalid response/); api.dispose();
   });
+  it("keeps exact run scope and only the recording time of a positive same-posting result", async () => {
+    const at = "2026-12-10T08:31:09.123456+00:00", url = "https://boards.greenhouse.io/example/jobs/42";
+    const row = { id: USER_A, run_id: USER_A, target_binding_id: USER_A, status: "submitted", profile_revision: 1, settings_revision: 1, answers_revision: 0, score: 95, reason: null,
+      updated_at: at, job: { jobUrl: url, title: "Engineer", company: "Example", description: "", skills: [], location: "Remote" } };
+    const evidence = { kind: "confirmation_page", text: "Application submitted.", url: `${url}/thanks` };
+    const api = createPipelineClient(USER_A);
+    const result = async (e: unknown, extra = {}) => {
+      respond({ tasks: [{ ...row, evidence: e, ...extra }] });
+      return (await api.listTasks())[0];
+    };
+    const task = await result(evidence);
+    expect(task.confirmationRecordedAt).toBe(at);
+    expect(task).not.toHaveProperty("evidence");
+    expect(JSON.stringify(task)).not.toContain("/thanks");
+    expect((await result({ ...evidence, url: `${url}/thanks?gh_src=campaign&utm_source=test` })).confirmationRecordedAt).toBe(at);
+    expect((await result({ ...evidence, url: `${url}/thanks?job=43` })).confirmationRecordedAt).toBeUndefined();
+    expect((await result({ ...evidence, url: "https://employer.example.com/jobs/42/thanks" }, { job: { ...row.job, jobUrl: "https://employer.example.com/jobs/42" } })).confirmationRecordedAt).toBeUndefined();
+    for (const invalid of [null, { ...evidence, kind: "user" }, { ...evidence, text: "Application not submitted." },
+      { ...evidence, url: url.replace("42", "43") + "/thanks" }, { ...evidence, url: "https://other.example.com/example/jobs/42/thanks" }]) {
+      expect((await result(invalid)).confirmationRecordedAt).toBeUndefined();
+    }
+    expect((await result(evidence, { status: "unverified" })).confirmationRecordedAt).toBeUndefined();
+    expect((await result(evidence, { updated_at: "unknown" })).confirmationRecordedAt).toBeUndefined();
+    const run = { id: USER_A, binding_id: USER_A, mode: "review", status: "queued", profile_revision: 1, settings_revision: 1, answers_revision: 0,
+      candidate_count: 1, task_count: 1, created_at: at, started_at: null, finished_at: null };
+    respond({ runs: [{ ...run, scope: "exact" }, { ...run, scope: "broad" }, run] });
+    expect((await api.listRuns()).map(r => r.scope)).toEqual(["exact", "broad", undefined]);
+    api.dispose();
+  });
   it("invalid exact choices, global scope promotion, consent and shell commands never reach the RPC", async () => {
     const q: PipelineQuestion = { id: USER_A, questionKey: "test", meaning: "unknown:test", questionText: "Choose an option", controlType: "select", options: ["One", "Two"], context: { application: "https://careers.example.com/job/test" }, scope: "application", scopeKey: "https://careers.example.com/job/test", currency: null, reason: null, profileRevision: 1, status: "pending", answerId: null, taskIds: [USER_A], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
     const api = createPipelineClient(USER_A);
@@ -148,7 +178,6 @@ describe("match-learning control plane", () => {
   const eligibility = { ...bound, taskId: USER_A, eligible: false, applySimilarCount: 0, observedManualReceiptCount: 0 };
   const ledger = () => ({ feedback: [], grants: [], receipts: [], questions: [], eligibility: [] });
   const rowId = (index: number) => `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
-  const respond = (data: unknown, error: unknown = null) => state.rpc.mockImplementation(() => builder(Promise.resolve({ data, error })));
   it("appends every learning array sequentially, preserving current grant and skip beyond the first 200 rows", async () => {
     const pages = Array.from({ length: 3 }, (_, page) => {
       const indices = Array.from({ length: page === 2 ? 1 : 200 }, (_, index) => page * 200 + index);

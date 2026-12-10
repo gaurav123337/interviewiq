@@ -385,6 +385,9 @@ export function createPipelineWorker({ runtime, action, browser, signal, notify,
           outcome: 'unverified' }).catch(() => {});
         return { status: 'unverified' };
       }
+      // A transport failure is not a terminal task result. Let the server reclaim
+      // an expired lease only if there is no reservation, including a lost reserve reply.
+      if (error?.code === 'PIPELINE_OFFLINE') throw error;
       if (error?.code === 'PIPELINE_REVOKED') { stopped = true; emit('revoked'); }
       if (terminalAuth(error)) return { status: 'lease_rejected' };
       await report(task, 'failed', safeError(error)).catch(() => {});

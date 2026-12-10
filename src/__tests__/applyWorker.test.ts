@@ -138,6 +138,13 @@ describe('paired worker gates', () => {
     expect(f.browser.open).not.toHaveBeenCalled(); expect(f.handle.fill).not.toHaveBeenCalled(); expect(f.handle.submit).not.toHaveBeenCalled();
     expect(f.calls.some(c => c.action === 'tasks.report' && c.args.status === 'waiting_review')).toBe(true);
   });
+  it('leaves a claimed task to its fenced lease on a transient outage before reservation', async () => {
+    const f = fixture();
+    f.action.mockRejectedValueOnce(Object.assign(new Error('Fixture disconnected'), { code: 'PIPELINE_OFFLINE' }));
+    await expect(f.worker.processTask(f.task)).rejects.toMatchObject({ code: 'PIPELINE_OFFLINE' });
+    expect(f.calls.some(c => c.action === 'tasks.report' || c.action === 'submission.reserve')).toBe(false);
+    expect(f.browser.open).not.toHaveBeenCalled();
+  });
   it('a lost receipt never becomes submitted', async () => {
     const f = fixture(); f.handle.submit.mockImplementationOnce(async () => { throw new Error('browser lost'); });
     await f.worker.processTask(f.task);

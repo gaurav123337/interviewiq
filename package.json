@@ -30,9 +30,9 @@
     "build:apply:windows": "node packaging/windows/build.mjs",
     "test:apply:companion": "node --test tests/apply-worker/companion.test.mjs tests/apply-worker/installed-setup.test.mjs tests/apply-worker/exact-greenhouse.test.mjs",
     "apply:agent": "node scripts/apply-pipeline-worker.js",
-    "test:apply:worker": "npm run test:apply:companion && node tests/apply-worker/process-fixture.mjs --mode all",
+    "test:apply:worker": "npm run test:apply:companion && node tests/apply-worker/manual-fixture.mjs && node tests/apply-worker/process-fixture.mjs --mode all",
     "test:apply:sql": "node scripts/test-apply-pipeline-sql.mjs",
-    "test:apply:worker:sql": "node tests/apply-worker/sql-process-fixture.mjs",
+    "test:apply:worker:sql": "node tests/apply-worker/sql-process-fixture.mjs && node tests/apply-worker/sql-process-fixture.mjs --exact",
     "apply:doctor": "node scripts/apply-doctor.mjs",
     "prepare": "husky"
   },

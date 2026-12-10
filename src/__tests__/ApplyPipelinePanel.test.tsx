@@ -455,9 +455,45 @@ describe("integrated customer pipeline", () => {
     expect((screen.getByLabelText("Exact resume text") as HTMLTextAreaElement).value.length).toBe(12001);
     expect(screen.getByText(/12,001 \/ 12,000 characters/)).toBeTruthy(); expect(state.confirmProfile).not.toHaveBeenCalled();
   });
+  it("does not call a status without receipt evidence an observed submission", async () => {
+    state.listTasks.mockResolvedValue([{ ...task(), status: "submitted" }]);
+    await openPanel(); await selectAgent();
+    expect(screen.getByText(/Unverified · confirmation unavailable/)).toBeTruthy();
+    expect(screen.getByText(/Check the portal’s application history/)).toBeTruthy();
+    expect(screen.queryByText(/Submitted · confirmation observed · Confirmed/)).toBeNull();
+  });
+  it("shows the stale approval blocker instead of a previous successful match", async () => {
+    state.listRuns.mockResolvedValue([{ ...run(), scope: "exact" }]);
+    state.listTasks.mockResolvedValue([{ ...task(), status: "waiting_review", reason: "exact_approval_stale", matchDecision: { status: "eligible_review", eligible: true, score: 100, profileRevision: 1, portal: "greenhouse", similarityKey: "fixture", reason: "Excellent past match", requirements: [], missingCore: [], codes: [] } }]);
+    await openPanel(); await selectAgent();
+    const timeline = screen.getByRole("region", { name: "Pipeline task timeline" });
+    expect(timeline.textContent).toContain("Approval needs refreshing");
+    expect(timeline.textContent).not.toContain("Excellent past match");
+    expect(timeline.textContent).not.toContain("Queued · waiting for worker");
+  });
+  it("keeps a manual self-report distinct from an observed receipt for the same task and posting", async () => {
+    const first = { ...task(), status: "manual_applied", reason: "user_self_report_not_observed" };
+    const second = { ...task(TASK_B, "Second manual posting"), status: "manual_applied", reason: "worker_observed_manual_receipt" };
+    const receipt = { taskId: first.id, jobUrl: first.job.jobUrl, profileRevision: 1, settingsRevision: 1, source: "worker", commandId: RUN_A, observedAt: now };
+    state.listTasks.mockResolvedValue([first, second]);
+    state.listLearning.mockResolvedValue({ feedback: [], grants: [], eligibility: [], questions: [], receipts: [
+      { ...receipt, id: "unrelated", jobUrl: second.job.jobUrl }, { ...receipt, id: "observed", taskId: second.id, jobUrl: second.job.jobUrl },
+    ] });
+    await openPanel(); await selectAgent();
+    const timeline = screen.getByRole("region", { name: "Pipeline task timeline" });
+    expect(timeline.textContent).toContain("Self-reported · no confirmation observed");
+    expect(timeline.textContent).toContain("Manual application · confirmation observed");
+    expect(timeline.querySelectorAll("time")).toHaveLength(1);
+    expect(timeline.querySelector("time")?.dateTime).toBe(now);
+  });
+  it("never displays an automatic confirmation in a review run, even with legacy evidence", async () => {
+    state.listTasks.mockResolvedValue([{ ...task(), status: "submitted", confirmationRecordedAt: now }]);
+    await openPanel(); await selectAgent();
+    expect(screen.getByRole("region", { name: "Pipeline task timeline" }).textContent).toContain("Unverified · confirmation unavailable");
+  });
   it("task timeline distinguishes observed, unverified and waiting states without timeout completion", async () => {
-    state.listTasks.mockResolvedValue([{ ...task(), status: "submitted" }, { ...task(TASK_B), status: "unverified", reason: "submission_lease_expired" }]);
-    state.listRuns.mockResolvedValue([{ ...run(), status: "completed", finishedAt: now }]);
+    state.listTasks.mockResolvedValue([{ ...task(), status: "submitted", confirmationRecordedAt: now }, { ...task(TASK_B), status: "unverified", reason: "submission_lease_expired" }]);
+    state.listRuns.mockResolvedValue([{ ...run(), mode: "auto", status: "completed", finishedAt: now }]);
     await openPanel(); await selectAgent();
     expect(screen.getByText(/Submitted · confirmation observed · Confirmed/)).toBeTruthy();
     expect(screen.getByText(/Unverified · do not retry blindly · Confirmed/)).toBeTruthy();
