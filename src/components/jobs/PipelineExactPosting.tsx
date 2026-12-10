@@ -50,7 +50,9 @@ export function PipelineExactPosting({ agentLabel, busy, canQueue, profileRevisi
     {post && <div className="mt-3 space-y-2 text-sm">
       <Chip tone={post.state === "shortlist" ? "ok" : "default"}>{post.state === "shortlist" ? "Shortlist" : post.state === "rejected" ? "Rejected" : "Needs review"}</Chip>
       <p><a className="font-semibold underline" href={post.job.jobUrl} target="_blank" rel="noopener noreferrer">{post.job.title}</a> · {post.job.company}{post.job.location ? ` · ${post.job.location}` : ""}</p>
+      <p className="break-all">Greenhouse posting: {post.job.jobUrl}</p>
       <p>Confirmed skill match: {post.score === null ? "Not scored" : `${post.score}%`} · Computer: {agentLabel} · Résumé revision: {post.profileRevision ?? "not confirmed"}</p>
+      <p>Posting version: {post.version} · Preferences: {post.settingsRevision ?? "not saved"} · Answers: {post.answersRevision ?? "not confirmed"}</p>
       {!!post.matched.length && <p>Matched: {post.matched.map(group => group.join(" or ")).join(", ")}</p>}
       {!!post.missing.length && <p>Missing or unconfirmed: {post.missing.map(group => group.join(" or ")).join(", ")}</p>}
       {post.reason && <p className="text-warn">{matchReason(post.reason)}</p>}

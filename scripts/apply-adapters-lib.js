@@ -104,6 +104,27 @@ export function validateAdapterSession(adapter, evidence = {}) {
 function positiveReceipt(text) {
   return typeof text === 'string' && text.length <= limits.receipt && !/not (?:been )?(?:submitted|received|sent)|failed|error|unsuccessful|unable|not detected/i.test(text) && /^(?:thank you(?: for (?:applying|your application))?[.!]?\s*)?(?:your |the )?application (?:has been |was )?(?:successfully )?(?:received|submitted|sent)[.!]?$|^thank you for (?:applying|your application)[.!]?$/i.test(text.trim());
 }
+// Display only: the worker/SQL reservation already checked the pre/post evidence.
+// Never expose a raw receipt URL (it may carry a submission ID) or portal text.
+export function isStoredSubmissionReceipt(jobUrl, evidence) {
+  if (!['confirmation_page', 'receipt'].includes(evidence?.kind) || !positiveReceipt(evidence.text)) return false;
+  const job = urlSyntax(jobUrl), receipt = urlSyntax(evidence.url);
+  if (!job.ok || !receipt.ok || receipt.hostname !== job.hostname || !adapterForJob(jobUrl).autoSubmit) return false;
+  const posted = new URL(job.url), observed = new URL(receipt.url);
+  // Mirror apply_pipeline_job_key: strip only known tracking pairs, retaining
+  // identity-bearing query strings, including duplicates, without decoding them.
+  const identityQuery = url => url.search.slice(1).split('&').filter(pair => {
+    const key = pair.split('=', 1)[0];
+    return key && !/^(utm_.*|ref|referrer|source|trk|trackingid|gh_src|fbclid|gclid)$/i.test(key);
+  }).sort().join('&');
+  const a = posted.pathname.replace(/\/+$/, ''), b = observed.pathname.replace(/\/+$/, '');
+  const query = identityQuery(posted), after = identityQuery(observed);
+  if (a === b && query === after) return true;
+  if (query) return false;
+  const base = a.replace(/\/(?:apply|application)$/, '');
+  return (!after && ['thanks', 'confirmation', 'submitted'].some(suffix => b === `${base}/${suffix}`))
+    || (b === base && /^submissionId=[a-zA-Z0-9_-]{4,200}$/.test(after));
+}
 function receiptRoute(id, beforeUrl, afterUrl, identity) {
   const a = urlSyntax(beforeUrl), b = urlSyntax(afterUrl);
   if (!a.ok || !b.ok || a.hostname !== b.hostname || a.url === b.url) return false;

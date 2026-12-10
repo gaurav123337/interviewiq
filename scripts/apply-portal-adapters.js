@@ -104,7 +104,8 @@ export function createPortalBrowser(runtime, { fixtureOrigin, headless = true, a
     } catch (error) { active.delete(page); await page.close().catch(() => {}); throw error; }
   }
   function portalHandle(page, job, adapter) {
-    let observedFields = [], latestSession, verifiedExpected;
+    let observedFields = [], latestSession, verifiedExpected, navigationRevision = 0;
+    page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigationRevision++; });
     async function observeApplyControl() {
       const control = page.getByRole('button', { name: adapter.applyButtonText });
       if (await control.count() !== 1 || !await control.isVisible()) return null;
@@ -258,6 +259,7 @@ export function createPortalBrowser(runtime, { fixtureOrigin, headless = true, a
       return snapshot();
     }
     return { adapter, session, fields, fill, clear, upload, complete, verifyFilled, snapshot, submit, inPlaceEvidence,
+      get navigationRevision() { return navigationRevision; },
       showQuestion: async question => {
         const normalize = value => String(value).normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
         const matches = (await fields()).filter(field => {
@@ -295,29 +297,31 @@ export function createPortalBrowser(runtime, { fixtureOrigin, headless = true, a
       try {
         // Manual means navigation + observation only. Never collect/fill a form,
         // upload a resume, or click Apply/Submit on the user's behalf.
+        const initialDocument = handle.navigationRevision;
         const firstSession = await handle.session().catch(() => ({ ok: false }));
-        const firstIdentity = (await handle.inPlaceEvidence()).accountIdentity;
-        const first = await handle.snapshot();
-        const before = { jobUrl: job.jobUrl, checkedAt: first.observedAt, accountIdentity: firstIdentity,
+        const firstIdentity = await handle.inPlaceEvidence().then(e => e.accountIdentity).catch(() => null);
+        const first = await handle.snapshot().catch(() => null);
+        const before = first && initialDocument === handle.navigationRevision && { jobUrl: job.jobUrl, checkedAt: first.observedAt, accountIdentity: firstIdentity,
           session: firstSession, receipt: first.receipt ? { selector: first.receipt.selector, text: first.receipt.text, url: first.url } : null };
         const start = Date.now(), bounded = Math.max(1, Math.min(180000, timeoutMs));
-        let latestSession, latestIdentity;
         while (!signal?.aborted && Date.now() - start < bounded) {
-          const probe = await handle.session().catch(() => ({ ok: false }));
-          const identity = (await handle.inPlaceEvidence()).accountIdentity;
-          if (probe.ok && identity === firstIdentity) { latestSession = probe; latestIdentity = identity; }
-          else { latestSession = undefined; latestIdentity = undefined; }
-          const snapshot = await handle.snapshot();
-          if (snapshot.receipt) {
-            if (firstSession.ok && !first.receipt && firstIdentity && latestSession && latestIdentity === identity
-              && Date.parse(latestSession.checkedAt) >= Date.parse(first.observedAt)
-              && Date.now() - Date.parse(latestSession.checkedAt) <= 2000) {
+          const document = handle.navigationRevision;
+          const seen = await handle.snapshot().catch(() => null);
+          if (seen?.receipt) {
+            // Probe AFTER seeing the receipt, and re-observe it in the same document.
+            // A session sampled before the human navigated cannot verify the result.
+            const identity = await handle.inPlaceEvidence().then(e => e.accountIdentity).catch(() => null);
+            const probe = await handle.session().catch(() => null);
+            const snapshot = await handle.snapshot().catch(() => null);
+            if (before && firstSession.ok && !first.receipt && firstIdentity && probe?.ok && identity === firstIdentity
+              && document === handle.navigationRevision && snapshot?.receipt && snapshot.url === seen.url
+              && snapshot.receipt.text === seen.receipt.text && snapshot.receipt.receiptId === seen.receipt.receiptId
+              && Date.parse(probe.checkedAt) >= Date.parse(first.observedAt) && Date.now() - Date.parse(probe.checkedAt) <= 2000) {
               const after = { jobUrl: job.jobUrl, checkedAt: snapshot.observedAt, accountIdentity: identity,
-                session: { ok: latestSession.ok, jobUrl: latestSession.jobUrl, checkedAt: latestSession.checkedAt },
+                session: { ok: probe.ok, jobUrl: probe.jobUrl, checkedAt: probe.checkedAt },
                 receipt: { selector: snapshot.receipt.selector, text: snapshot.receipt.text, url: snapshot.url } };
               return { opened: true, before: { ...before, session: { ok: firstSession.ok, jobUrl: firstSession.jobUrl, checkedAt: firstSession.checkedAt } }, after };
             }
-            // Preexisting success or unverified identity never supplies credit.
             break;
           }
           await new Promise(resolve => setTimeout(resolve, 500));

@@ -338,7 +338,7 @@ export async function acquireApplyContext({ headless = false, endpoint = "", sig
       const ctx = await chromium.launchPersistentContext(PROFILE_DIR, {
         headless,
         viewport: { width: 1380, height: 900 },
-        args: ["--disable-blink-features=AutomationControlled", ...extraArgs],
+        args: extraArgs,
       });
       return { ctx, cleanup: () => ctx.close().catch(() => {}), remote: false, reused: false };
     } catch (e) {

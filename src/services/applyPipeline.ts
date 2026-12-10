@@ -3,6 +3,7 @@
 import { getCloudState, getSupabaseClient, subscribeCloud } from "./cloud";
 import { extractContacts } from "./autoApply";
 import { importExactPosting } from "./importJob";
+import { isStoredSubmissionReceipt } from "../../scripts/apply-adapters-lib.js";
 
 export interface ExactPostingPreview {
   id: string; version: number; bindingId: string; job: PipelineJob;
@@ -46,7 +47,7 @@ export interface PipelineMatchDecision {
   requirements: { anyOf: string[]; core: boolean; evidence: string }[];
   question?: { kind: "skill_gap"; skills: string[]; text: string };
 }
-export interface PipelineTask { id: string; runId: string; bindingId: string; job: PipelineJob; status: PipelineTaskStatus; profileRevision: number; settingsRevision: number; answersRevision: number; score: number; reason: string | null; matchDecision?: PipelineMatchDecision }
+export interface PipelineTask { id: string; runId: string; bindingId: string; job: PipelineJob; status: PipelineTaskStatus; profileRevision: number; settingsRevision: number; answersRevision: number; score: number; reason: string | null; matchDecision?: PipelineMatchDecision; confirmationRecordedAt?: string }
 export type PipelineFeedbackScope = "exact" | "similar";
 export type PipelineFeedbackVerdict = "apply" | "skip";
 export type PipelineMatchAnswer = "yes" | "no" | "unsure";
@@ -54,10 +55,14 @@ export interface PipelineMatchFeedback { id: string; jobUrl: string; similarityK
 export interface PipelineAutonomyGrant { id: string; similarityKey: string; portal: string; profileRevision: number; settingsRevision: number; grantedAt: string; expiresAt: string; revokedAt: string | null; source: "user" }
 export interface PipelineLearningConfirmation { taskId: string; profileRevision: number; settingsRevision: number; confirm: true }
 export interface PipelineManualReceipt { id: string; taskId: string; jobUrl: string; similarityKey: string; portal: string; profileRevision: number; settingsRevision: number; reportedAt: string | null; observedAt: string | null; source: "user" | "worker"; commandId?: string; accountIdentity?: string }
+export function manualReceiptsForTask(task: PipelineTask, receipts: PipelineManualReceipt[]) {
+  return receipts.filter(r => r.taskId === task.id && r.jobUrl === task.job.jobUrl && r.profileRevision === task.profileRevision
+    && r.settingsRevision === task.settingsRevision && (r.source === "user" || !!r.commandId && !!r.observedAt));
+}
 export interface PipelineMatchLearningQuestion { id: string; taskId: string; jobUrl: string; similarityKey: string; portal: string; profileRevision: number; settingsRevision: number; question: NonNullable<PipelineMatchDecision["question"]>; answer: PipelineMatchAnswer; answeredAt: string; source: "user"; suggestion: "profile_update" | "none" }
 export interface PipelineLearningEligibility { taskId: string; eligible: boolean; applySimilarCount: number; observedManualReceiptCount: number; profileRevision: number; settingsRevision: number; similarityKey: string; portal: string }
 export interface PipelineLearning { feedback: PipelineMatchFeedback[]; grants: PipelineAutonomyGrant[]; receipts: PipelineManualReceipt[]; questions: PipelineMatchLearningQuestion[]; eligibility: PipelineLearningEligibility[] }
-export interface PipelineRun { id: string; bindingId: string; mode: "review" | "auto"; status: "queued" | "running" | "completed" | "cancelled"; profileRevision: number; settingsRevision: number; answersRevision: number; candidateCount: number; taskCount: number; createdAt: string; startedAt: string | null; finishedAt: string | null }
+export interface PipelineRun { id: string; bindingId: string; scope?: "exact" | "broad"; mode: "review" | "auto"; status: "queued" | "running" | "completed" | "cancelled"; profileRevision: number; settingsRevision: number; answersRevision: number; candidateCount: number; taskCount: number; createdAt: string; startedAt: string | null; finishedAt: string | null }
 export type QuestionControl = "text" | "textarea" | "email" | "tel" | "url" | "select" | "radio" | "checkbox" | "number" | "date";
 export interface PipelineQuestion { id: string; questionKey: string; meaning: string; questionText: string; controlType: QuestionControl; options: string[]; context: FactScope & { currency?: string }; scope: AnswerScope; scopeKey: string; currency: string | null; reason: string | null; profileRevision: number; status: "pending" | "answered" | "dismissed"; answerId: string | null; taskIds: string[]; createdAt: string; updatedAt: string }
 export interface PipelineAnswer { id: string; meaning: string; questionText: string; controlType: QuestionControl; options: string[]; context: FactScope & { currency?: string }; answer: string; scope: AnswerScope; scopeKey: string; profileRevision: number; confirmedAt: string; expiresAt: string | null; revokedAt: string | null; provenance: "user" }
@@ -90,10 +95,10 @@ function bool(v: unknown): boolean { return typeof v === "boolean" ? v : fail();
 function strings(v: unknown, maxItems = 100, maxLength = 200): string[] {
   return Array.isArray(v) && v.length <= maxItems ? v.map(x => text(x, maxLength, 1)) : fail();
 }
-function date(v: unknown): string {
-  const s = text(v, 40, 1);
-  return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(s) && Number.isFinite(Date.parse(s)) ? s : fail();
+function validDate(v: unknown): v is string {
+  return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(v) && Number.isFinite(Date.parse(v));
 }
+function date(v: unknown): string { return validDate(v) ? v : fail(); }
 function nullableDate(v: unknown): string | null { return v === null ? null : date(v); }
 function id(v: unknown): string {
   const s = text(v, 36, 36);
@@ -237,6 +242,9 @@ function taskRow(raw: unknown, userId: string): PipelineTask {
     profileRevision: integer(row.profile_revision, 1), settingsRevision: integer(row.settings_revision, 1), answersRevision: integer(row.answers_revision), score: integer(row.score, 0, 100), reason: nullableText(row.reason),
     ...(row.match_decision !== undefined && row.match_decision !== null ? { matchDecision: matchDecisionRow(row.match_decision) } : {}) };
   if (task.matchDecision && task.matchDecision.profileRevision !== task.profileRevision) fail();
+  // submission.finish writes evidence and updated_at together. Keep only the time
+  // that result was recorded, never receipt text, tokens or a receipt URL.
+  if (task.status === "submitted" && validDate(row.updated_at) && isStoredSubmissionReceipt(task.job.jobUrl, row.evidence)) task.confirmationRecordedAt = row.updated_at;
   return task;
 }
 function learningScopeRow(raw: unknown, userId: string) {
@@ -275,7 +283,8 @@ function eligibilityRow(raw: unknown, userId: string): PipelineLearningEligibili
 }
 function runRow(raw: unknown, userId: string): PipelineRun {
   const row = object(raw); owner(row, userId);
-  return { id: id(row.id), bindingId: id(row.binding_id), mode: oneOf(row.mode, ["review", "auto"] as const), status: oneOf(row.status, ["queued", "running", "completed", "cancelled"] as const),
+  return { id: id(row.id), bindingId: id(row.binding_id), ...(row.scope === undefined ? {} : { scope: oneOf(row.scope, ["exact", "broad"] as const) }),
+    mode: oneOf(row.mode, ["review", "auto"] as const), status: oneOf(row.status, ["queued", "running", "completed", "cancelled"] as const),
     profileRevision: integer(row.profile_revision, 1), settingsRevision: integer(row.settings_revision, 1), answersRevision: integer(row.answers_revision), candidateCount: integer(row.candidate_count), taskCount: integer(row.task_count),
     createdAt: date(row.created_at), startedAt: nullableDate(row.started_at), finishedAt: nullableDate(row.finished_at) };
 }

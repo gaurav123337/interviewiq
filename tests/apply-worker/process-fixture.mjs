@@ -126,7 +126,11 @@ export async function runWorkerFixture({ mode = 'reuse', nodePath = process.exec
             const value = await sqlBackend.action(action, args);
             if (action === 'submission.reserve') reserved = true;
             return data(value);
-          } catch { return json(response, { ok: false, action }, 409); }
+          } catch (error) {
+            if (error.code === 'FIXTURE_DISCONNECTED') return request.socket.destroy();
+            if (error.code === 'ERR_ASSERTION') events.push({ failure: `Fixture SQL invariant failed: ${action}` });
+            return json(response, { ok: false, action }, 409);
+          }
         }
         if (action === 'agent.heartbeat') return data({ heartbeatAt: new Date().toISOString() });
         if (action === 'commands.claim') {
@@ -286,6 +290,9 @@ export async function runWorkerFixture({ mode = 'reuse', nodePath = process.exec
         resumeUploaded ||= /filename="[^"]+\.pdf"/.test(text);
         assert.match(text, /Fixture/);
         posts.push({ jobId: id, reserved: true, occurredAt: new Date().toISOString(), ...(mode === 'login' ? { humanLoginPending: loginPosts === 0 } : {}) });
+        if (sqlBackend?.onPostingPost?.(id) === 'no-receipt') {
+          response.writeHead(200, { 'Content-Type': 'text/html' }); return response.end('<p>No confirmation available.</p>');
+        }
         if (mode === 'optional-defaults') {
           assert(!text.includes('Unconfirmed default'));
           assert(!text.includes('name="gender"\r\n\r\nMale'));
@@ -304,7 +311,7 @@ export async function runWorkerFixture({ mode = 'reuse', nodePath = process.exec
       }
       if (/\/fixture\/jobs\/\d+$/.test(url.pathname)) {
         const id = url.pathname.split('/').at(-1);
-        events.push({ action: 'browser.open', taskId: tasks.find(t => t.job.jobUrl.endsWith(`/jobs/${id}`))?.id, at: new Date().toISOString() });
+        events.push({ action: 'browser.open', jobId: id, taskId: tasks.find(t => t.job.jobUrl.endsWith(`/jobs/${id}`))?.id, at: new Date().toISOString() });
         response.writeHead(200, { 'Content-Type': 'text/html' });
         const unknown = hasUnknown(id) ? '<label for="notice">Notice period</label><input id="notice" name="notice" required>' : '';
         return response.end(`<html><body><form method="post" action="/submit/${id}" enctype="multipart/form-data">
@@ -329,12 +336,34 @@ export async function runWorkerFixture({ mode = 'reuse', nodePath = process.exec
     const config = path.join(sandbox, 'binding.json');
     writeFileSync(config, JSON.stringify({ version: 1, endpoint: `${origin}/functions/v1/apply-agent`, token: fakeToken }));
     const entry = ['login', 'review'].includes(mode) ? 'tests/apply-worker/login-worker-entry.mjs' : 'scripts/apply-pipeline-worker.js';
-    worker = spawn(nodePath, [path.join(root, entry), '--agent-config', config], { cwd: root, detached: process.platform !== 'win32',
-      env: { ...fixtureEnv, INTERVIEWIQ_APPLY_AGENT_CONFIG: config,
-        INTERVIEWIQ_APPLY_SYNTHETIC: '1', INTERVIEWIQ_APPLY_FIXTURE_ORIGIN: origin, INTERVIEWIQ_APPLY_FIXTURE_MODE: mode, INTERVIEWIQ_APPLY_FIXTURE_CYCLES: ['login', 'review'].includes(mode) ? '1500' : '180' },
-      stdio: ['ignore', 'pipe', 'pipe'] });
-    worker.stdout.on('data', chunk => { output += chunk; }); worker.stderr.on('data', chunk => { output += chunk; });
-    const exited = once(worker, 'exit');
+    function startWorker(args = []) {
+      worker = spawn(nodePath, [path.join(root, entry), '--agent-config', config, ...args], { cwd: root, detached: process.platform !== 'win32',
+        env: { ...fixtureEnv, INTERVIEWIQ_APPLY_AGENT_CONFIG: config,
+          INTERVIEWIQ_APPLY_SYNTHETIC: '1', INTERVIEWIQ_APPLY_FIXTURE_ORIGIN: origin, INTERVIEWIQ_APPLY_FIXTURE_MODE: mode, INTERVIEWIQ_APPLY_FIXTURE_CYCLES: ['login', 'review'].includes(mode) ? '1500' : '180' },
+        stdio: ['ignore', 'pipe', 'pipe'] });
+      worker.stdout.on('data', chunk => { output += chunk; }); worker.stderr.on('data', chunk => { output += chunk; });
+      return once(worker, 'exit');
+    }
+    if (sqlBackend?.exerciseRestarts) {
+      // Each invocation is a fresh real worker sharing only this fixture's binding, profile and ledger.
+      const runOnce = async () => {
+        const exited = startWorker(['--once']);
+        const timer = setTimeout(stopOwnedTree, 120000);
+        try {
+          const [code] = await exited;
+          assert.equal(code, 0, 'One-shot fixture worker did not exit cleanly');
+          assert(!output.includes(fakeToken) && !output.includes('fixture@example.invalid'));
+          assert(!events.some(e => e.failure), JSON.stringify(events.filter(e => e.failure)));
+        } finally { clearTimeout(timer); }
+      };
+      try { return await sqlBackend.exerciseRestarts({ runOnce, posts, events }); }
+      catch (error) {
+        console.error('Exact fixture actions:', JSON.stringify(events.filter(e => e.action?.startsWith('submission.') || e.action === 'browser.open' || e.failure)));
+        console.error(output.split(/\r?\n/).filter(line => /^Synthetic (task|receipt) diagnostic/.test(line)).join('\n'));
+        throw error;
+      }
+    }
+    const exited = startWorker();
     // Real SQL adds a separate Docker/psql process at every backend boundary;
     // keep the deadline finite without killing a healthy third browser cycle.
     const deadline = Date.now() + (sqlBackend ? 300000 : ['login', 'review'].includes(mode) ? 120000 : 45000);

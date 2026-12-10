@@ -69,7 +69,10 @@ export class FixtureBackend {
   completeSyntheticPipelineTask(taskId: string, outcome: "submitted" | "unverified") {
     const task = this.pipelineTasks.find(row => row.user_id === this.userId && row.id === taskId);
     if (!task || task.status !== "queued") throw new Error("Synthetic task must be own and queued before worker evidence");
-    task.status = outcome; task.reason = outcome === "submitted" ? "synthetic_confirmation_observed" : "synthetic_submit_timeout";
+    task.status = outcome; task.reason = outcome === "submitted" ? null : "submission_not_verified";
+    task.updated_at = new Date().toISOString();
+    const { jobUrl } = task.job as { jobUrl: string };
+    task.evidence = outcome === "submitted" ? { kind: "confirmation_page", text: "Application submitted.", url: `${jobUrl}/thanks` } : null;
     const run = this.pipelineRuns.find(row => row.id === task.run_id && row.user_id === this.userId);
     if (run && this.pipelineTasks.filter(row => row.run_id === run.id).every(row => !["queued", "in_progress", "waiting_answer", "waiting_login", "waiting_review"].includes(String(row.status)))) {
       run.status = "completed"; run.finished_at = new Date().toISOString();

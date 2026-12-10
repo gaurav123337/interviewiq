@@ -32,9 +32,10 @@ function seedQuestion(backend: FixtureBackend, unknown = false) {
   backend.pipelineQuestions.push({ user_id: USER_A, id: QUESTION_A, question_key: "synthetic-same-context", meaning: unknown ? "unknown:why this team" : "noticePeriod", question_text: unknown ? "Why do you want this particular role?" : "What is your notice period?", control_type: unknown ? "textarea" : "select", options: unknown ? [] : ["Immediately", "30 days"], context: { employer: "Synthetic Company", portal: "employer.example.com", application: "https://employer.example.com/job/fixture" }, scope: unknown ? "application" : "employer", scope_key: unknown ? "https://employer.example.com/job/fixture" : "Synthetic Company", currency: null, reason: "No verified factual answer", profile_revision: 1, status: "pending", answer_id: null, task_ids: [TASK_A, TASK_A2], created_at: now, updated_at: now });
 }
 async function openPipeline(page: Page, bindingId = AGENT_A) {
-  await page.goto("#/jobs");
+  if (new URL(page.url()).hash !== "#/jobs") await page.goto("#/jobs");
   const panel = page.getByRole("region", { name: "Application pipeline", exact: true });
   await panel.getByRole("button", { name: "Open pipeline controls", exact: true }).click();
+  await expect(panel.getByRole("region", { name: "Setup checklist" })).toBeVisible();
   const agent = panel.getByLabel("Pipeline agent", { exact: true });
   await expect(agent).toHaveValue("");
   await agent.selectOption(bindingId);
@@ -196,11 +197,17 @@ test("exact Greenhouse preview queues only after explicit approval @integration 
       return route.fulfill({ json: { id: postingId, version: 1, bindingId: AGENT_A, job, state: "shortlist", score: 100, reason: null,
         matched: [["typescript"]], missing: [], profileRevision: 1, settingsRevision: 1, answersRevision: 1, autoAllowed: false, needsExactSwitch: !exactOnly } });
     }
+    if (p_action === "tasks.list" && approvals.length && !p_args.runId) {
+      // A reused task can be older than the recent account-wide result window.
+      return route.fulfill({ json: { tasks: backend.pipelineTasks.filter(t => t.user_id === USER_A && t.run_id !== RUN_B) } });
+    }
     if (p_action !== "exact.queue") return route.fallback();
     approvals.push(p_args);
     const run = { id: RUN_B, binding_id: AGENT_A, scope: "exact", mode: "review", status: "queued", profile_revision: 1, settings_revision: 1,
       answers_revision: 1, candidate_count: 1, task_count: 1, created_at: now, started_at: null, finished_at: null };
     backend.pipelineRuns.unshift({ ...run, user_id: USER_A });
+    backend.pipelineTasks.unshift({ user_id: USER_A, id: TASK_B, run_id: RUN_B, target_binding_id: AGENT_A, job, status: "waiting_review",
+      profile_revision: 1, settings_revision: 1, answers_revision: 1, score: 100, reason: "Manual review only; nothing was submitted." });
     return route.fulfill({ json: { run } });
   });
   await signIn(page);
@@ -210,6 +217,8 @@ test("exact Greenhouse preview queues only after explicit approval @integration 
   await exact.getByRole("button", { name: "Preview posting" }).click();
   await expect(exact.getByRole("link", { name: job.title })).toHaveAttribute("href", jobUrl);
   await expect(exact.getByText("Matched: typescript")).toBeVisible();
+  await expect(exact.getByText(`Greenhouse posting: ${jobUrl}`, { exact: true })).toBeVisible();
+  await expect(exact.getByText("Posting version: 1 · Preferences: 1 · Answers: 1")).toBeVisible();
   expect(imports).toEqual([{ url: jobUrl, mode: "exact-greenhouse" }]);
   expect(approvals).toHaveLength(0);
   const switchButton = exact.getByRole("button", { name: "Switch this computer to exact postings only" });
@@ -227,7 +236,51 @@ test("exact Greenhouse preview queues only after explicit approval @integration 
   await expect(panel.getByText("One exact posting is ready for manual review. Nothing was submitted.")).toBeVisible();
   expect(approvals).toEqual([{ postingId, version: 1, bindingId: AGENT_A, profileRevision: 1, settingsRevision: 1,
     answersRevision: 1, mode: "review", approvalId: expect.any(String), confirm: true }]);
+  const timeline = panel.getByRole("region", { name: "Pipeline task timeline" });
+  const exactRun = timeline.getByRole("listitem").filter({ has: page.getByText("Exact posting · Review only", { exact: true }) });
+  await panel.getByRole("button", { name: "View approved posting in timeline" }).click();
+  await expect(exactRun).toBeFocused();
+  await expect(exactRun).toContainText(job.title);
+  await expect(exactRun).toContainText("Ready for manual review");
+  await expect(exactRun).not.toContainText("Queued · waiting for worker");
+  await expect(exactRun.getByRole("link", { name: "View task job" })).toHaveAttribute("href", jobUrl);
+  await page.reload(); await openPipeline(page);
+  await exactRun.getByRole("button", { name: "Load posting details" }).click();
+  await expect(exactRun).toContainText(job.title);
+  expect(approvals).toHaveLength(1);
   expect(calls(backend, "run.request")).toHaveLength(0);
+});
+
+test("exact task timeline distinguishes an offline computer, observed evidence and uncertain attempts @integration @simulated", async ({ page, backend }) => {
+  backend.persona = "addon"; seed(backend, USER_A, "Alpha", false);
+  const run = backend.pipelineRuns[0], task = backend.pipelineTasks[0], at = new Date().toISOString();
+  backend.pipelineTasks.length = 0; backend.pipelineRuns.length = 0;
+  const cases = [
+    ["in_progress", "Waiting for computer"], ["submitted", "Submitted · confirmation observed"],
+    ["unverified", "Unverified · do not retry blindly"], ["waiting_review", "Approval needs refreshing"],
+    ["manual_applied", "Self-reported · no confirmation observed"], ["waiting_login", "Waiting for sign-in"], ["waiting_answer", "Waiting for your answer"],
+  ] as const;
+  for (const [index, [status]] of cases.entries()) {
+    const id = String(index + 10).padStart(12, "0"), runId = `20000000-0000-4000-8000-${id}`, jobUrl = `https://boards.greenhouse.io/synthetic/jobs/${index + 10}`;
+    backend.pipelineRuns.push({ ...run, id: runId, mode: "auto", scope: "exact", task_count: 1, candidate_count: 1,
+      status: status === "unverified" || status === "in_progress" ? "running" : ["submitted", "manual_applied"].includes(status) ? "completed" : "queued" });
+    backend.pipelineTasks.push({ ...task, id: `30000000-0000-4000-8000-${id}`, run_id: runId, status, updated_at: at,
+      job: { ...(task.job as object), jobUrl, title: `Exact task ${index + 10}` }, reason: status === "manual_applied" ? "user_self_report_not_observed" : status === "waiting_review" ? "exact_approval_stale" : null,
+      evidence: status === "submitted" ? { kind: "confirmation_page", text: "Your application was received.", url: `${jobUrl}/thanks` } : null });
+  }
+  await signIn(page); const panel = await openPipeline(page);
+  const timeline = panel.getByRole("region", { name: "Pipeline task timeline" });
+  for (const [index, [, label]] of cases.entries()) {
+    const row = timeline.getByText(`Exact task ${index + 10}`, { exact: true }).locator("..");
+    await expect(row).toContainText(label);
+    await expect(row.getByRole("link", { name: "View task job" })).toHaveAttribute("href", `https://boards.greenhouse.io/synthetic/jobs/${index + 10}`);
+  }
+  const uncertainRun = timeline.getByRole("listitem").filter({ has: page.getByText("Exact task 12", { exact: true }) }).filter({ has: page.getByText("Exact posting · Auto-submit opted in", { exact: true }) });
+  await expect(uncertainRun.getByRole("button", { name: "Cancel pipeline run" })).toHaveCount(0);
+  await expect(timeline.locator("time")).toHaveCount(1);
+  await expect(timeline.locator("time")).toHaveAttribute("datetime", at);
+  await expect(timeline.getByText(/Check the portal’s application history/)).toBeVisible();
+  for (const action of ["exact.queue", "run.request", "commands.request"]) expect(calls(backend, action)).toHaveLength(0);
 });
 
 test("a revoked computer needs a new pairing, but restarting an offline binding does not @integration @simulated", async ({ page, backend }) => {
@@ -344,7 +397,8 @@ test("detects a real local companion without changing account pairing @integrati
   // Deliberately simulate observed and uncertain worker outcomes, not magic fixture auto-success.
   backend.completeSyntheticPipelineTask(TASK_A, "submitted"); backend.completeSyntheticPipelineTask(TASK_A2, "unverified");
   await panel.getByRole("button", { name: "Reload pipeline", exact: true }).click();
-  await expect(panel.getByText(/Submitted · confirmation observed · Confirmed/)).toBeVisible();
+  // This legacy fixture run was review-only. A status alone must not promote it.
+  await expect(panel.getByText(/Unverified · confirmation unavailable · Confirmed/)).toBeVisible();
   await expect(panel.getByText(/Unverified · do not retry blindly · Confirmed/)).toBeVisible();
  });
 

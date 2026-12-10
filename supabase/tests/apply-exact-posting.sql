@@ -41,6 +41,15 @@ begin
   perform public.test_apply_pipeline_denied(format('select public.my_apply_pipeline_action(''exact.queue'',%L)',(args||'{"mode":"auto"}'::jsonb)::text),array['42501']);
   queued := public.my_apply_pipeline_action('exact.queue',args);
   retry := public.my_apply_pipeline_action('exact.queue',args);
+  -- The other owner has a valid device of their own. Knowing a posting or
+  -- approval ID must not reveal the original owner's preview, run, or tasks.
+  perform set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
+  perform public.test_apply_pipeline_assert(exists(select 1 from jsonb_array_elements(public.my_apply_pipeline_action('agent.list')->'agents') a
+    where a->>'binding_id'=other_device::text),'other owner can see their own binding');
+  perform public.test_apply_pipeline_denied(format('select public.my_apply_pipeline_action(''exact.preview'',%L)',jsonb_build_object('postingId',listing->>'id','bindingId',other_device)::text),array['P0002']);
+  perform public.test_apply_pipeline_denied(format('select public.my_apply_pipeline_action(''exact.queue'',%L)',(args||jsonb_build_object('bindingId',other_device))::text),array['P0002']);
+  perform public.test_apply_pipeline_assert(public.my_apply_pipeline_action('tasks.list',jsonb_build_object('runId',queued->'run'->>'id'))->'tasks'='[]'::jsonb,'foreign run has no visible tasks');
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
   reset role;
   run_id := (queued->'run'->>'id')::uuid;
   perform public.test_apply_pipeline_assert(queued=retry and (select count(*) from public.apply_tasks where user_id=owner_id)=1,'approval retries may only create one exact task');

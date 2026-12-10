@@ -1,11 +1,11 @@
 import { useState } from "react";
-import type { PipelineFeedbackScope, PipelineFeedbackVerdict, PipelineLearning, PipelineLearningConfirmation, PipelineMatchAnswer, PipelineTask } from "../../services/applyPipeline";
+import { manualReceiptsForTask, type PipelineFeedbackScope, type PipelineFeedbackVerdict, type PipelineLearning, type PipelineLearningConfirmation, type PipelineMatchAnswer, type PipelineTask } from "../../services/applyPipeline";
 import { btnGhost, btnPrimary, btnSm } from "../ui";
 
 /** Match answers/preferences never update facts, reserve submission, or turn on
     settings. Only revision-bound proof from learning.list can offer graduation. */
-export function PipelineMatchLearningCard({ task, learning, profileRevision, settingsRevision, busy, canEdit, onFeedback, onQuestion, onReport, onGrant, onOpen }: {
-  task: PipelineTask; learning: PipelineLearning | null; profileRevision: number | undefined; settingsRevision: number;
+export function PipelineMatchLearningCard({ task, outcomeLabel, learning, profileRevision, settingsRevision, busy, canEdit, onFeedback, onQuestion, onReport, onGrant, onOpen }: {
+  task: PipelineTask; outcomeLabel: string; learning: PipelineLearning | null; profileRevision: number | undefined; settingsRevision: number;
   busy: boolean; canEdit: boolean;
   onFeedback: (input: PipelineLearningConfirmation & { scope: PipelineFeedbackScope; verdict: PipelineFeedbackVerdict }) => Promise<void>;
   onQuestion: (input: PipelineLearningConfirmation & { answer: PipelineMatchAnswer }) => Promise<void>;
@@ -36,16 +36,16 @@ export function PipelineMatchLearningCard({ task, learning, profileRevision, set
   const remaining = Date.parse(expiresAt) - Date.now();
   const validExpiry = remaining > 0 && remaining <= 30 * 86400000;
   const answered = learning?.questions.filter(row => row.taskId === task.id && bound(row));
-  const receipts = learning?.receipts.filter(row => row.taskId === task.id);
+  const receipts = manualReceiptsForTask(task, learning?.receipts ?? []);
   return <article aria-label={`Match learning: ${task.job.title}`} className="rounded-lg border border-line/10 bg-deep/40 p-3 text-[12px]">
     <h5 className="text-[13px] font-bold">{task.job.title}</h5>
-    <p>{task.job.company} · {task.job.location} · {task.status.replaceAll("_", " ")}</p>
+    <p>{task.job.company} · {task.job.location} · {outcomeLabel}</p>
     <div className="mt-2 flex flex-wrap gap-2">
       <a className={btnGhost + btnSm} href={task.job.jobUrl} target="_blank" rel="noopener noreferrer">View exact job</a>
       <button type="button" className={btnGhost + btnSm} disabled={disabled || !manualOpen} onClick={() => void onOpen()}>Open exact job on local agent</button>
     </div>
     <p className="mt-1 text-[11px] text-mut">Manual open only navigates to this exact job. It never fills fields or clicks Apply. Any manual receipt must be observed independently; a queued command is not application evidence.</p>
-    <p className="mt-2 whitespace-pre-wrap break-words">{decision?.reason ?? task.reason ?? "No verified match decision reported by this backend."}</p>
+    <p className="mt-2 whitespace-pre-wrap break-words">{task.reason ?? decision?.reason ?? "No verified match decision reported by this backend."}</p>
     <p className="mt-1 text-[11px] text-mut">Profile {task.profileRevision} / Preferences {task.settingsRevision} · {current ? "Current revisions" : "Stale revisions · reload/re-evaluate before recording learning"}</p>
     {decision ? <div className="mt-2 space-y-1 text-[11px]">
       <p>Decision: {decision.status.replaceAll("_", " ")} · Match {decision.score}%</p>

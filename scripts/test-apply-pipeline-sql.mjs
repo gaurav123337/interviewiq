@@ -1,25 +1,12 @@
 /* Explicitly disposable SQL proof; never reads Supabase credentials or modifies a live project. */
 import { readFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { disposableSqlTarget } from "./disposable-pipeline-sql.mjs";
 
-const container = process.env.APPLY_PIPELINE_SQL_CONTAINER;
-const psql = process.env.APPLY_PIPELINE_SQL_PSQL;
-const port = process.env.APPLY_PIPELINE_SQL_PORT;
-if (container ? psql || port || !/^[A-Za-z0-9][A-Za-z0-9_.-]+$/.test(container)
-  : !psql || !isAbsolute(psql) || !/^\d{5}$/.test(port ?? "") || Number(port) < 49152 || Number(port) > 65535) {
-  throw new Error("Name a task-owned disposable PostgreSQL container with APPLY_PIPELINE_SQL_CONTAINER, or set APPLY_PIPELINE_SQL_PSQL (absolute executable) and APPLY_PIPELINE_SQL_PORT (49152–65535, loopback only)");
-}
+const { command: sqlCommand, env } = disposableSqlTarget();
 const database = `apply_pipeline_test_${Date.now()}`;
 const read = file => readFileSync(fileURLToPath(new URL(`../supabase/${file}`, import.meta.url)), "utf8");
-const sqlOptions = db => ["-X", "-w", "-U", "postgres", "-d", db, "-v", "ON_ERROR_STOP=1"];
-const sqlCommand = db => container
-  ? ["docker", ["exec", "-i", container, "psql", ...sqlOptions(db)]]
-  : [psql, ["-h", "127.0.0.1", "-p", port, ...sqlOptions(db)]];
-// Connect to the explicitly named fixture, without inherited libpq credentials.
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
-env.PGPASSFILE = process.platform === "win32" ? "NUL" : "/dev/null";
 function execute(db, sql) {
   const [command, args] = sqlCommand(db);
   const result = spawnSync(command, args, {

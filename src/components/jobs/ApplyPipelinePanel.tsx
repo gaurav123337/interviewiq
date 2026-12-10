@@ -3,22 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCloudState, subscribeCloud } from "../../services/cloud";
 import { APPLY_AGENT_BINDINGS_CHANGED } from "../../services/applyAgent";
-import { agentReadiness, createPipelineClient, pipelineErrorMessage, type PipelineAnswer, type PipelineAgent, type PipelineBoard, type PipelineClient, type PipelineCommand, type PipelineCommandType, type PipelineLearning, type PipelineProfile, type PipelineQuestion, type PipelineRun, type PipelineSession, type PipelineSettingsRecord, type PipelineTask, type PipelineTaskStatus, type VerifiedFact } from "../../services/applyPipeline";
+import { agentReadiness, createPipelineClient, pipelineErrorMessage, type PipelineAnswer, type PipelineAgent, type PipelineBoard, type PipelineClient, type PipelineCommand, type PipelineCommandType, type PipelineLearning, type PipelineProfile, type PipelineQuestion, type PipelineRun, type PipelineSession, type PipelineSettingsRecord, type PipelineTask, type VerifiedFact } from "../../services/applyPipeline";
 import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "../ui";
 import { PipelineProfileForm } from "./PipelineProfileForm";
 import { PipelineSettingsForm } from "./PipelineSettingsForm";
 import { PipelineQuestionCard } from "./PipelineQuestionCard";
 import { PipelineMatchLearningCard } from "./PipelineMatchLearningCard";
 import { PipelineExactPosting } from "./PipelineExactPosting";
-
-const TASK_LABELS: Record<PipelineTaskStatus, string> = {
-  queued: "Queued", in_progress: "Matching / preparing", submitting: "Submission in progress · not confirmed",
-  waiting_answer: "Waiting for your answer", waiting_login: "Waiting for sign-in", waiting_review: "Waiting for human review",
-  unsupported: "Unsupported · manual application required", submitted: "Submitted · confirmation observed", unverified: "Unverified · do not retry blindly",
-  failed: "Failed", cancelled: "Cancelled", filtered: "Filtered by your preferences · retained for manual review",
-  manual_actionable: "Manual action available · factual gates block automation", waiting_match_answer: "Waiting for match answer · no skill claimed",
-  manual_applied: "Manual application reported · inspect receipt evidence", user_skipped: "Skipped by preference · retained for manual review",
-};
+import { describeTaskOutcome, PipelineTaskOutcome } from "./PipelineTaskOutcome";
 interface Snapshot { agents: PipelineAgent[]; settings: PipelineSettingsRecord; runs: PipelineRun[]; tasks: PipelineTask[]; sessions: PipelineSession[] }
 interface PrivateSnapshot { profile: PipelineProfile | null; answers: PipelineAnswer[]; answersRevision: number; questions: PipelineQuestion[]; boards: PipelineBoard[]; learning: PipelineLearning | null; learningError: string | null }
 interface PostingSelection { url: string; requestId: number }
@@ -47,6 +39,8 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [approvedRunId, setApprovedRunId] = useState<string | null>(null);
+  const detailedRun = useRef<string | null>(null);
   const [command, setCommand] = useState<PipelineCommand | null>(null);
   const [portal, setPortal] = useState("");
   const [boardUrl, setBoardUrl] = useState("");
@@ -99,6 +93,12 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
 
   async function readSnapshot(client: PipelineClient): Promise<Snapshot> {
     const [agents, settings, runs, tasks, sessions] = await Promise.all([client.listAgents(), client.getSettings(), client.listRuns(), client.listTasks(), client.listSessions()]);
+    const wanted = runs.find(run => run.id === detailedRun.current && run.bindingId === selection.current && run.scope === "exact" && run.taskCount === 1);
+    if (wanted && !tasks.some(task => task.runId === wanted.id && task.bindingId === wanted.bindingId)) {
+      // Reapproval can move an older task outside the recent account-wide window.
+      const detail = await client.listTasks(wanted.id);
+      return { agents, settings, runs, tasks: [...tasks, ...detail.filter(t => t.runId === wanted.id && t.bindingId === wanted.bindingId)], sessions };
+    }
     return { agents, settings, runs, tasks, sessions };
   }
   async function readPrivate(client: PipelineClient): Promise<PrivateSnapshot> {
@@ -141,7 +141,7 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
     generation.current++; api.current?.dispose(); api.current = null; pending.current = false;
     readSequence.current++; reading.current = false;
     setSwitchTarget(null); setEditingProfile(false); setEditingSettings(false); setProfileDirty(false); setSettingsDirty(false); setSavingForm(null); setRefreshWarning(null); setStale(false);
-    selection.current = id; setBindingId(id); setCommand(null); setMessage(null); setError(null); setBusy(false); setPortal(""); setBoardUrl(""); setBoardLabel("");
+    selection.current = id; detailedRun.current = null; setBindingId(id); setApprovedRunId(null); setCommand(null); setMessage(null); setError(null); setBusy(false); setPortal(""); setBoardUrl(""); setBoardLabel("");
     setSnapshot(previous => previous ? { ...previous, runs: [], tasks: [], sessions: [] } : null);
     setPrivateData(null);
   }
@@ -244,6 +244,7 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
       {!canRun && <p className="w-full text-[12px] text-warn">Auto-apply access is inactive. You can still inspect your data, cancel queued runs, pause an agent and revoke saved answers.</p>}
       {error && <p role="alert" className="w-full text-sm text-red-400">{error}</p>}
       {message && <p role="status" className="w-full text-sm font-semibold text-ink">{message}</p>}
+      {open && approvedRunId && tasks.some(task => task.runId === approvedRunId) && <button type="button" className={btnGhost + btnSm} onClick={() => document.getElementById(`pipeline-run-${approvedRunId}`)?.focus()}>View approved posting in timeline</button>}
       {refreshWarning && <p role="alert" className="w-full text-sm text-warn">{refreshWarning}</p>}
     </div>
     {(open || dirty) && <div hidden={!open} className="space-y-4 border-t border-line/10 p-5" aria-busy={busy}>
@@ -306,7 +307,7 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
           }, () => "This computer now accepts exact postings only. Nothing was queued.")}
           onQueue={(post, mode, approvalId) => operation(client => client.queueExactPosting(post, mode, approvalId), () => mode === "review"
             ? "One exact posting is ready for manual review. Nothing was submitted."
-            : "One exact posting was queued for automatic submission. Check Task timeline for confirmation.")}
+            : "One exact posting was queued for automatic submission. Check Task timeline for confirmation.", false, run => { detailedRun.current = run.id; setApprovedRunId(run.id); })}
         />}
         <div className="flex flex-wrap items-end gap-2 rounded-lg border border-line/10 p-3">
           {!selectedAgent?.exactOnly && <>
@@ -349,7 +350,7 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
             {privateData.learningError && <p className="mt-2 text-[12px] text-warn">{privateData.learningError} Learning actions and manual-open commands are disabled. Existing controls and exact job links remain available.</p>}
             {!bindingId ? <p className="mt-2 text-[12px]">Select an agent to inspect its retained candidates.</p> : !tasks.length ? <p className="mt-2 text-[12px]">No retained tasks for this agent.</p> : <div className="mt-3 space-y-3">{tasks.filter(task => !!task.matchDecision || ["manual_actionable", "waiting_match_answer", "manual_applied", "user_skipped", "filtered", "waiting_review", "unsupported", "unverified"].includes(task.status)).map(task => <PipelineMatchLearningCard
               key={`${bindingId}:${task.id}:${task.profileRevision}:${task.settingsRevision}:${privateData.profile?.revision}:${snapshot.settings.revision}:${task.matchDecision?.status}:${privateData.learning ? "available" : "unavailable"}`}
-              task={task} learning={privateData.learning} profileRevision={privateData.profile?.revision} settingsRevision={snapshot.settings.revision} busy={busy} canEdit={canRun}
+              task={task} outcomeLabel={describeTaskOutcome(task, runs.find(run => run.id === task.runId), readiness, privateData.learning?.receipts ?? []).label} learning={privateData.learning} profileRevision={privateData.profile?.revision} settingsRevision={snapshot.settings.revision} busy={busy} canEdit={canRun}
               onFeedback={async input => { await operation(client => client.recordMatchFeedback(input), () => "Match preference recorded for the displayed scope and revisions. Nothing was submitted or authorized; factual vetoes still apply."); }}
               onQuestion={async input => { await operation(client => client.answerMatchQuestion(input), () => input.answer === "yes" ? "Match answer recorded. Manually edit your verified profile and reapprove your exact resume before reconsideration. No skill was added and nothing was submitted." : "Match answer recorded. No profile facts or application permissions were created."); }}
               onReport={async input => { await operation(client => client.reportManualApplication(input), () => "Manual application self-report recorded. It is not observed evidence and gives no autonomy graduation credit."); }}
@@ -398,15 +399,23 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
           </section>
         </> : <p className="text-[12px] text-mut">Loading your own verified profile, questions and answer bank…</p>}
         <section aria-label="Pipeline task timeline" className="rounded-xl border border-line/10 p-4">
-          <h4 className="text-[14px] font-bold">Task timeline · selected agent</h4><p className="mt-1 text-[11px] text-mut">With enabled preferences, the selected worker can continue matching new jobs after your first explicit run. Cancel stops that run only; turn the pipeline off to stop future cycles. A completed run means processing ended, not that every job was submitted. Only “Submitted · confirmation observed” records observed submission evidence. Timeouts and interrupted attempts remain unverified.</p>
-          {!bindingId ? <p className="mt-2 text-[12px]">Select an agent to inspect its runs and tasks.</p> : !runs.length ? <p className="mt-2 text-[12px]">No recorded runs for this agent.</p> : <ul className="mt-3 space-y-2">{runs.map(run => <li key={run.id} className="rounded-lg border border-line/10 p-3 text-[12px]">
-            <div className="flex flex-wrap items-center gap-2"><b>{new Date(run.createdAt).toLocaleString()}</b><Chip tone={run.status === "cancelled" ? "default" : "co"}>{run.status === "completed" ? "Processing ended · inspect task outcomes" : run.status === "queued" ? "Queued · waiting for worker" : run.status}</Chip><span>{run.mode === "auto" ? "Auto-submit opted in" : "Review only"} · {run.taskCount} tasks / {run.candidateCount} candidates</span>
-              {["queued", "running"].includes(run.status) && <button type="button" className={btnDanger + btnSm} disabled={busy} onClick={() => void operation(client => client.cancelRun(run.id), () => "Run cancelled. Attempts that may have crossed submission remain unverified; do not retry them blindly.", true)}>Cancel pipeline run</button>}
-            </div>
-            <ul className="mt-2 space-y-2">{tasks.filter(task => task.runId === run.id).map(task => <li key={task.id} className="border-l-2 border-line/20 pl-3"><b>{task.job.title}</b> · {task.job.company}<p>{TASK_LABELS[task.status]} · Confirmed skill match {task.score}%</p><p className="break-words text-[11px] text-mut">{task.matchDecision?.reason ?? task.reason ?? "No decision reason reported; application preflight is still required."} · Profile {task.profileRevision} / Preferences {task.settingsRevision} / Answers {task.answersRevision}</p>
-              <a className="mt-1 inline-block text-[11px] underline" href={task.job.jobUrl} target="_blank" rel="noopener noreferrer">View task job</a>
-            </li>)}</ul>
-          </li>)}</ul>}
+          <h4 className="text-[14px] font-bold">Task timeline · selected agent</h4><p className="mt-1 text-[11px] text-mut">{selectedAgent?.exactOnly ? "This computer processes only individually approved postings. A review-only task waits for you, not for automatic submission." : "With enabled preferences, the selected worker can continue matching new jobs after your first broad run. Cancel stops that run only; turn the pipeline off to stop future cycles."} A completed run means processing ended, not that a job was submitted.</p>
+          {!bindingId ? <p className="mt-2 text-[12px]">Select an agent to inspect its runs and tasks.</p> : !runs.length ? <p className="mt-2 text-[12px]">No recorded runs for this agent.</p> : <ul className="mt-3 space-y-2">{runs.map(run => {
+            const runTasks = tasks.filter(task => task.runId === run.id), exact = run.scope === "exact";
+            const canCancel = ["queued", "running"].includes(run.status) && (!exact || runTasks.some(task => ["queued", "in_progress", "waiting_review", "waiting_login", "waiting_answer", "waiting_match_answer"].includes(task.status)));
+            return <li key={run.id} id={`pipeline-run-${run.id}`} tabIndex={-1} className="rounded-lg border border-line/10 p-3 text-[12px]">
+              <div className="flex flex-wrap items-center gap-2"><b>{new Date(run.createdAt).toLocaleString()}</b>
+                {!exact && <Chip tone={run.status === "cancelled" ? "default" : "co"}>{run.status === "completed" ? "Processing ended · inspect task outcomes" : run.status === "queued" ? "Queued · waiting for worker" : run.status}</Chip>}
+                <span>{exact ? "Exact posting · " : ""}{run.mode === "auto" ? "Auto-submit opted in" : "Review only"}</span><span>{run.taskCount} tasks / {run.candidateCount} candidates</span>
+                {canCancel && <button type="button" className={btnDanger + btnSm} disabled={busy} onClick={() => void operation(client => client.cancelRun(run.id), () => "Run cancelled. Attempts that may have crossed submission remain unverified; do not retry them blindly.", true)}>Cancel pipeline run</button>}
+              </div>
+              {exact && !runTasks.length && (run.taskCount === 0 ? <p>Superseded approval · no task on this run.</p> : <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={() => { detailedRun.current = run.id; void reload(true); }}>Load posting details</button>)}
+              <ul className="mt-2 space-y-2">{runTasks.map(task => <li key={task.id} className="border-l-2 border-line/20 pl-3"><b>{task.job.title}</b> · {task.job.company}
+                <PipelineTaskOutcome task={task} outcome={describeTaskOutcome(task, run, readiness, privateData?.learning?.receipts ?? [])} />
+                <a className="mt-1 inline-block text-[11px] underline" href={task.job.jobUrl} target="_blank" rel="noopener noreferrer">View task job</a>
+              </li>)}</ul>
+            </li>;
+          })}</ul>}
         </section>
       </>}
     </div>}

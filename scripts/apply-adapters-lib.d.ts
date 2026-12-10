@@ -28,6 +28,7 @@ export interface SessionEvidence {
   applyControl?: { role: 'button'; name: string; enabled: boolean };
 }
 export function validateAdapterSession(adapter: PortalAdapter, evidence: SessionEvidence): { ok: boolean; jobUrl: string; checkedAt: string; reason: string };
+export function isStoredSubmissionReceipt(jobUrl: string, evidence: unknown): boolean;
 export interface SubmissionSnapshot {
   url: string; observedAt: string; jobIdentity: string;
   receipt?: { selector: string; text: string; jobIdentity: string; receiptId?: string };
