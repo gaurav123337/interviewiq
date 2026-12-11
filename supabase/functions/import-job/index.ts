@@ -24,7 +24,12 @@ import { makeLimiter, clientKey } from "../_shared/ratelimit.ts";
 import { extractSalary, type SalaryBand } from "../_shared/salary.ts";
 import { extractFromJsonLd, parseMeta, robotsAllows, stripHtml, type RawJobPage, isListingPage, extractListingLinks } from "../_shared/importPage.ts";
 import { ExactGreenhouseError, loadExactGreenhouse } from "../_shared/exactGreenhouse.ts";
+import { isGenericJobPageDestination, needsGreenhouseExactReview } from "../_shared/greenhousePostingUrl.ts";
 import { serviceClient } from "../_shared/serviceClient.ts";
+
+function fetchImportPage(url: string, options: { timeoutMs: number }) {
+  return safeFetch(url, { ...options, allowDestination: isGenericJobPageDestination });
+}
 
 async function importExact(req: Request, url: string, headers: Record<string, string>) {
   const reply = (body: Record<string, unknown>, status: number) => new Response(JSON.stringify(body), { status, headers });
@@ -76,11 +81,13 @@ Deno.serve(async (req) => {
     }
 
     if (mode === "exact-greenhouse") return await importExact(req, url, headers);
+    if (needsGreenhouseExactReview(url)) return new Response(JSON.stringify({ ok: false,
+      error: "Use Application setup → Review one exact posting for this Greenhouse link. No page was fetched or queued." }), { status: 422, headers });
 
     /* robots.txt guardrail — blocks before any page fetch (safeFetch: https,
        public hosts only; a blocked robots URL is treated as unreachable) */
     try {
-      const robotsRes = await safeFetch(new URL("/robots.txt", url).toString(), { timeoutMs: 8000 });
+      const robotsRes = await fetchImportPage(new URL("/robots.txt", url).toString(), { timeoutMs: 8000 });
       if (robotsRes.ok) {
         const robots = await readBodyText(robotsRes, 64_000);
         if (!robotsAllows(robots, new URL(url).pathname)) {
@@ -95,7 +102,7 @@ Deno.serve(async (req) => {
 
     let res: Response;
     try {
-      res = await safeFetch(url, { timeoutMs: 15_000 });
+      res = await fetchImportPage(url, { timeoutMs: 15_000 });
     } catch (e) {
       return new Response(JSON.stringify({
         ok: false,
@@ -136,7 +143,7 @@ Deno.serve(async (req) => {
           if (location) apiUrl.searchParams.set("location", location);
           apiUrl.searchParams.set("start", "0");
           try {
-            const apiRes = await safeFetch(apiUrl.toString(), { timeoutMs: 15_000 });
+            const apiRes = await fetchImportPage(apiUrl.toString(), { timeoutMs: 15_000 });
             if (apiRes.ok) {
               const apiHtml = await readBodyText(apiRes, 500_000);
               // Parse job cards from the HTML fragment
@@ -186,7 +193,7 @@ Deno.serve(async (req) => {
       const jobs: ImportedJob[] = [];
       for (const link of links.slice(0, 8)) {
         try {
-          const jr = await safeFetch(link, { timeoutMs: 10_000 });
+          const jr = await fetchImportPage(link, { timeoutMs: 10_000 });
           if (!jr.ok) continue;
           const jhtml = await readBodyText(jr, 500_000);
           const jld = extractFromJsonLd(jhtml);

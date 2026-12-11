@@ -2,7 +2,7 @@
 /* Injected unit gates accompany the real Node/Chromium loopback fixtures in
  * tests/apply-worker/process-fixture.mjs. Never opens user browser profiles. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { adapterForJob } from '../../scripts/apply-adapters-lib.js';
@@ -236,7 +236,7 @@ describe('paired worker gates', () => {
   });
 });
 
-function commandWorker(f: ReturnType<typeof fixture>, commands: any[], tasks: WorkerTask[] = []) {
+function commandWorker(f: ReturnType<typeof fixture>, commands: any[], tasks: WorkerTask[] = [], openEuPosting?: (url: string, deadline: number) => Promise<boolean>) {
   let claimed = false, taskClaimed = false;
   const original = f.action.getMockImplementation()!;
   f.action.mockImplementation(async (name, args = {}) => {
@@ -244,11 +244,138 @@ function commandWorker(f: ReturnType<typeof fixture>, commands: any[], tasks: Wo
     if (name === 'tasks.claim') return { tasks: taskClaimed ? [] : (taskClaimed = true, tasks) } as any;
     return original(name, args);
   });
-  return createPipelineWorker({ runtime: f.runtime, action: f.action, browser: f.browser, pollMs: 1 });
+  return createPipelineWorker({ runtime: f.runtime, action: f.action, browser: f.browser, openEuPosting, pollMs: 1 });
 }
 const claimedCommand = (f: ReturnType<typeof fixture>, type: string) => ({ id: '637cbe78-6e1a-45c3-85ee-e8a2f1f765c2',
   binding_id: f.runtime.bindingId, claim_nonce: '7016d301-a803-4e38-b2a8-59afcd1e8a1d', type, task_id: f.task.id, job: f.task.job,
   args: { portal: 'greenhouse', jobUrl: 'https://evil.example/ignored' } });
+const euUrl = 'https://job-boards.eu.greenhouse.io/fixture/jobs/42';
+function euFixture() {
+  const f = fixture();
+  const manual = vi.fn(async () => ({ opened: true })); Object.assign(f.browser, { manual });
+  const openEuPosting = vi.fn(async (_url: string) => true);
+  const command = { ...claimedCommand(f, 'open_manual'), args: { taskId: f.task.id }, reviewPolicy: 'eu_navigation_only',
+    status: 'claimed', created_at: new Date(Date.now() - 1000).toISOString(), claimed_at: now(),
+    job: { ...f.task.job, jobUrl: euUrl, source: 'greenhouse', externalId: '42' } };
+  const noPortalAccess = () => {
+    for (const method of [manual, f.browser.open, f.browser.login, f.browser.review, f.handle.session, f.handle.snapshot,
+      f.handle.fields, f.handle.fill, f.handle.clear, f.handle.upload, f.handle.submit]) expect(method).not.toHaveBeenCalled();
+  };
+  return { f, command, openEuPosting, noPortalAccess };
+}
+describe('Greenhouse EU navigation-only handoff', () => {
+  it('hands only the claimed canonical link to the opener once and reports only that handoff', async () => {
+    const { f, command, openEuPosting, noPortalAccess } = euFixture();
+    await commandWorker(f, [command], [], openEuPosting).run({ maxCycles: 1 });
+    expect(openEuPosting.mock.calls).toEqual([[euUrl, expect.any(Number)]]);
+    expect(readdirSync(f.runtime.stateRoot)).toEqual([]);
+    expect(f.calls.find(c => c.action === 'agent.heartbeat')?.args.capabilities).toContain('greenhouse-eu-manual-open');
+    expect(f.calls.filter(c => c.action !== 'agent.heartbeat')).toEqual([{ action: 'commands.report', args: {
+      commandId: command.id, claimNonce: command.claim_nonce, status: 'done', reason: expect.stringMatching(/handed off|handed to/i),
+    } }]);
+    noPortalAccess();
+  });
+  it.each(['missing', 'declined', 'threw'] as const)('does not claim a handoff when the opener is %s', async scenario => {
+    const { f, command, openEuPosting, noPortalAccess } = euFixture();
+    if (scenario === 'declined') openEuPosting.mockResolvedValue(false);
+    if (scenario === 'threw') openEuPosting.mockRejectedValue(new Error('Fixture opener refused link'));
+    await commandWorker(f, [command], [], scenario === 'missing' ? undefined : openEuPosting).run({ maxCycles: 2 });
+    const ready = f.calls.filter(c => c.action === 'agent.heartbeat' && c.args.status === 'ready');
+    expect(ready[0].args.capabilities.includes('greenhouse-eu-manual-open')).toBe(scenario !== 'missing');
+    expect(ready[1].args.capabilities).not.toContain('greenhouse-eu-manual-open');
+    expect(f.calls.filter(c => c.action !== 'agent.heartbeat').map(c => [c.action, c.args.status])).toEqual([['commands.report', 'failed']]);
+    noPortalAccess();
+  });
+  it('rejects missing scope, wrong task, caller arguments, and other command types without falling back to US manual review', async () => {
+    const { f, command, openEuPosting, noPortalAccess } = euFixture();
+    const bad = [{ reviewPolicy: undefined }, { reviewPolicy: 'manual' }, { status: 'queued' }, { status: 'done' }, { task_id: f.task.run_id }, { args: {} },
+      { args: { ...command.args, url: euUrl } }, { args: { ...command.args, unused: true } },
+      { job: undefined, args: { ...command.args, jobUrl: euUrl } }, { job: { ...command.job, source: 'other' } },
+      { job: { ...command.job, externalId: '43' } }, { job: { ...command.job, externalId: 42 } },
+      { job: { ...command.job, jobUrl: 'https://job-boards.greenhouse.io/fixture/jobs/42' } },
+      ...['retry_login', 'check_session', 'open_question', 'pause', 'resume', 'open_url'].map(type => ({ type }))];
+    // Keep batches within the normal command-claim limit.
+    for (const patch of bad) {
+      await commandWorker(f, [{ ...command, ...patch }], [], openEuPosting).run({ maxCycles: 1 });
+    }
+    const results = f.calls.filter(c => c.action !== 'agent.heartbeat').map(c => [c.action, c.args.status]);
+    expect(results).toEqual(bad.map(() => ['commands.report', 'failed']));
+    expect(openEuPosting).not.toHaveBeenCalled(); noPortalAccess();
+  });
+  it.each([{ binding_id: 'another-binding' }, { claim_nonce: '' }, { claim_nonce: 'not-a-claim-nonce' }, { id: '' }])('rejects an unfenced command %o', async patch => {
+    const { f, command, openEuPosting, noPortalAccess } = euFixture();
+    await commandWorker(f, [{ ...command, ...patch }], [], openEuPosting).run({ maxCycles: 1 });
+    expect(openEuPosting).not.toHaveBeenCalled(); noPortalAccess();
+    expect(f.calls.filter(c => c.action !== 'agent.heartbeat' && c.args.status !== 'failed')).toEqual([]);
+  });
+  it('never hands off a normalized, foreign, or non-posting URL', async () => {
+    const origin = 'https://job-boards.eu.greenhouse.io';
+    const invalid = [euUrl.replace('https:', 'http:'), euUrl.replace('.io/', '.io:443/'), euUrl.replace('.io/', '.io.example/'),
+      euUrl.replace('job-boards', 'boards'), euUrl.replace('//job', '//user:pass@job'), euUrl.replace('fixture', 'Fixture'),
+      euUrl.replace('fixture', 'other/../fixture'), euUrl.replace('/jobs/', '/%6aobs/'), euUrl.replace('/jobs/', '//jobs/'),
+      `${euUrl}/`, `${euUrl}?gh_src=fixture`, `${euUrl}#apply`, `${euUrl}\n`, `${origin}/fixture/jobs/042`,
+      `${origin}/fixture/jobs/0`, `${origin}/fixture/jobs/1234567890123456`, `${origin}/fixture/jobs/text`, `${euUrl}/apply`];
+    for (const jobUrl of invalid) {
+      const { f, command, openEuPosting, noPortalAccess } = euFixture();
+      const job = { ...command.job, jobUrl, externalId: jobUrl.split('/').at(-1) };
+      await commandWorker(f, [{ ...command, job }], [], openEuPosting).run({ maxCycles: 1 });
+      expect(openEuPosting, jobUrl).not.toHaveBeenCalled(); noPortalAccess();
+      expect(f.calls.find(c => c.action === 'commands.report')?.args.status, jobUrl).toBe('failed');
+    }
+  });
+  it('requires ordered, current server timestamps before dispatch, without adding clock tolerance to expiry', async () => {
+    const at = Date.parse('2026-12-10T12:00:00Z'), stamp = (delta: number) => new Date(at + delta).toISOString();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+    try {
+      for (const [created_at, claimed_at, allowed] of [
+        [undefined, stamp(0), false], [stamp(-1), null, false], [at, stamp(0), false], [stamp(-1), '12/10/2026', false],
+        [stamp(-1), stamp(-2), false], ['2026-12-10T11:59:59.000900Z', '2026-12-10T11:59:59.000100Z', false],
+        [stamp(-300001), stamp(-1), false], [stamp(-300000), stamp(0), false], [stamp(-300001), stamp(-300001), false],
+        [stamp(-1), stamp(60_000), false], [stamp(-300_000), stamp(1_000), false],
+        ['2026-12-10T12:59:30.123456+01:00', stamp(1000), true],
+      ] as const) {
+        const { f, command, openEuPosting, noPortalAccess } = euFixture();
+        await commandWorker(f, [{ ...command, created_at, claimed_at }], [], openEuPosting).run({ maxCycles: 1 });
+        expect(openEuPosting.mock.calls.length, `${created_at} / ${claimed_at}`).toBe(allowed ? 1 : 0);
+        expect(f.calls.find(c => c.action === 'commands.report')?.args.status).toBe(allowed ? 'done' : 'failed');
+        noPortalAccess();
+      }
+    } finally { clock.mockRestore(); }
+  });
+  it('honors a shorter explicit server expiry and rejects unverifiable or extended deadlines', async () => {
+    const at = Date.now(), stamp = (delta: number) => new Date(at + delta).toISOString();
+    for (const [expiresAt, allowed] of [[stamp(-1), false], [null, false], ['invalid', false],
+      [stamp(200_001), false], [stamp(200_000), true], [stamp(90_000), true]] as const) {
+      const { f, command, openEuPosting } = euFixture();
+      await commandWorker(f, [{ ...command, created_at: stamp(-100_000), claimed_at: stamp(-10), expiresAt }], [], openEuPosting).run({ maxCycles: 1 });
+      expect(openEuPosting.mock.calls.length, String(expiresAt)).toBe(allowed ? 1 : 0);
+      expect(f.calls.find(c => c.action === 'commands.report')?.args.status).toBe(allowed ? 'done' : 'failed');
+    }
+  });
+  it('checks expiry at dispatch even when another command delayed this claim in the same batch', async () => {
+    const { f, command, openEuPosting } = euFixture(), at = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+    openEuPosting.mockImplementationOnce(async () => { clock.mockReturnValue(at + 300_000); return true; });
+    try {
+      await commandWorker(f, [command, { ...command, id: f.task.run_id }], [], openEuPosting).run({ maxCycles: 1 });
+      expect(openEuPosting).toHaveBeenCalledTimes(1);
+      expect(f.calls.filter(c => c.action === 'commands.report').map(c => c.args.status)).toEqual(['done', 'failed']);
+    } finally { clock.mockRestore(); }
+  });
+  it('does not hand off a claim that returned after the worker stopped', async () => {
+    const { f, command, openEuPosting, noPortalAccess } = euFixture();
+    const worker = commandWorker(f, [command], [], openEuPosting), action = f.action.getMockImplementation()!;
+    f.action.mockImplementation(async (name, args) => { const result = await action(name, args); if (name === 'commands.claim') worker.stop(); return result; });
+    await worker.run({ maxCycles: 1 });
+    expect(openEuPosting).not.toHaveBeenCalled(); noPortalAccess();
+  });
+  it('does not open, inspect, or reserve an EU posting from an ordinary automatic task claim', async () => {
+    const { f, command, openEuPosting, noPortalAccess } = euFixture();
+    await commandWorker(f, [], [{ ...f.task, job: command.job }], openEuPosting).run({ maxCycles: 1 });
+    expect(openEuPosting).not.toHaveBeenCalled(); noPortalAccess();
+    expect(f.calls.filter(c => c.action !== 'agent.heartbeat').map(c => [c.action, c.args.status])).toEqual([['tasks.report', 'unsupported']]);
+  });
+});
 describe('persisted claimed command recovery', () => {
   it('manual open observes independently without filling/clicking and reports before completion', async () => {
     const f = fixture(); const identity = 'fixture@example.invalid';

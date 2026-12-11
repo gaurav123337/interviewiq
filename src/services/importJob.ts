@@ -7,6 +7,7 @@
    testable; network lives behind a small injectable fetcher. */
 
 import type { JobPosting } from "../types";
+import { needsGreenhouseExactReview, parseGreenhousePostingUrl } from "../../supabase/functions/_shared/greenhousePostingUrl";
 import { extractSkillNames } from "./resume";
 /* the pure extraction/robots helpers are shared with the import-job edge
    function — one tested copy, exercised by this client suite */
@@ -62,6 +63,17 @@ const SOURCE_LABELS: Record<string, string> = {
 
 export const sourceLabel = (s: string): string =>
   SOURCE_LABELS[s] ?? (s.startsWith("imported:") ? s.slice("imported:".length) : s);
+
+/** Describe what this Jobs surface can do. A feed's provider is not execution authority. */
+export function postingCapabilityLabel(source: string, url: string, rejected = false): string {
+  if (source === "seed") return "Sample posting · No submission";
+  if (source.startsWith("imported:")) return "Saved link · Manual review on original site · No submission from this list";
+  const posting = source === "greenhouse" ? parseGreenhousePostingUrl(url) : null;
+  if (rejected) return "Public feed · View original · Not eligible for approval";
+  if (posting?.region === "eu") return "Public feed · Greenhouse EU · Exact preview · Manual review only · No automatic submission";
+  if (posting) return "Public feed · Exact preview · Manual review · Auto-submit requires separate permission";
+  return "Public feed · View original · No exact approval or submission from this listing";
+}
 
 /* ------------------------------------------------------------------ */
 /* Source trust badges — why you can (or can't) trust a posting        */
@@ -236,7 +248,10 @@ export type ImportListOutcome =
 
 /** Fetch a public posting page (direct, browser-side). CORS-blocked
     sites fail gracefully — the edge function path handles those. */
-export async function importFromUrl(rawUrl: string, fetcher: (u: string) => Promise<Response> = (u) => fetch(u)): Promise<ImportOutcome> {
+const exactReviewRequired = { ok: false, reason: "blocked", message: "Use Jobs → Application setup → Review one exact posting for this Greenhouse link. No page was fetched or queued." } as const;
+
+export async function importFromUrl(rawUrl: string, fetcher: (u: string) => Promise<Response> = (u) => fetch(u, { credentials: "omit", redirect: "error" })): Promise<ImportOutcome> {
+  if (needsGreenhouseExactReview(rawUrl)) return exactReviewRequired;
   const platform = platformFromUrl(rawUrl);
   if (!platform) return { ok: false, reason: "invalid-url", message: "Enter a valid job URL (https://…)" };
   let allows = true;
@@ -284,6 +299,7 @@ export async function importFromUrl(rawUrl: string, fetcher: (u: string) => Prom
     Returns multiple jobs when the URL is a listing/search page.
     Works without sign-in by using the Supabase anon key. */
 export async function importFromUrlWithFallback(rawUrl: string, ctx: { supabaseUrl?: string; token?: string; anonKey?: string; fetcher?: (u: string) => Promise<Response> } = {}): Promise<ImportListOutcome> {
+  if (needsGreenhouseExactReview(rawUrl)) return exactReviewRequired;
   const platform = platformFromUrl(rawUrl);
   if (!platform) return { ok: false, reason: "invalid-url", message: "Enter a valid job URL (https://…)" };
   /* Try the edge function: prefer user token, fall back to anon key */

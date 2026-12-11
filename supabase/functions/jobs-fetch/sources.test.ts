@@ -9,9 +9,9 @@ Deno.test("Greenhouse uses first_published from matching detail and never certif
     requests.push(path);
     if (path.endsWith("/acme")) return Response.json({ name: "Acme" });
     if (path.endsWith("/jobs")) return Response.json({ jobs: [
-      { id: 31, title: "Engineer", updated_at: changed },
-      { id: 32, title: "Designer", updated_at: changed },
-      { id: 33, title: "Writer", updated_at: changed },
+      { id: 31, title: "Engineer", absolute_url: "https://boards.greenhouse.io/acme/jobs/31", updated_at: changed },
+      { id: 32, title: "Designer", absolute_url: "https://boards.greenhouse.io/acme/jobs/32", updated_at: changed },
+      { id: 33, title: "Writer", absolute_url: "https://boards.greenhouse.io/acme/jobs/33", updated_at: changed },
     ] });
     if (path.endsWith("/31")) return Response.json({ id: 31, first_published: "2026-12-06T09:00:00-05:00", updated_at: changed });
     if (path.endsWith("/32")) return Response.json({ id: 32, first_published: "not a timestamp", updated_at: changed });

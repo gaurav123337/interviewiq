@@ -5,15 +5,18 @@ import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { acquirePipelineBrowser } from '../../scripts/apply-browser.js';
-import { createPortalBrowser } from '../../scripts/apply-portal-adapters.js';
+import { createPortalBrowser, createWindowsEuPostingHandoff } from '../../scripts/apply-portal-adapters.js';
 
 process.env.INTERVIEWIQ_APPLY_SYNTHETIC = '1';
 const jobUrl = 'https://boards.greenhouse.io/fixture/jobs/1';
 const job = { jobUrl, title: 'Software Engineer', company: 'Fixture', skills: ['JavaScript'], description: 'JavaScript required.', location: 'Remote' };
+const euRequests = [];
 let posts = 0, staleProbe = false;
 const server = createServer((request, response) => {
+  if (request.url.startsWith('/eu-fixture/')) euRequests.push([request.method, request.url]);
   if (request.method === 'POST') posts++;
   response.writeHead(200, { 'Content-Type': 'text/html' });
   response.end(request.method === 'POST'
@@ -26,6 +29,44 @@ let acquired, portal;
 try {
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const fixtureOrigin = `http://127.0.0.1:${server.address().port}/`;
+  // Exercise the real handoff boundary, substituting only the OS dispatch. Never launch the desktop.
+  const euUrl = 'https://job-boards.eu.greenhouse.io/eu-fixture/jobs/42', deadline = Date.now() + 60_000;
+  const launcher = win32.normalize(fileURLToPath(new URL('../../InterviewIQCompanion.exe', import.meta.url)));
+  const install = win32.dirname(launcher), nodePath = win32.join(install, 'runtime', 'node.exe');
+  const probe = { stdout: 'eu-handoff-v1\r\n', stderr: '' }, accepted = { stdout: 'eu-handoff-accepted-v1\r\n', stderr: '' };
+  const handoffOptions = { installed: true, platform: 'win32', launcher, nodePath, sessionName: 'Console', isFile: () => true,
+    runFile: async (exe, args, options) => {
+      assert.equal(exe, launcher); assert.equal(options.shell, false); assert.equal(options.cwd, install);
+      assert.equal(options.env.INTERVIEWIQ_APPLY_AGENT_TOKEN, undefined);
+      if (args[0] === '--check-eu-handoff') { assert.deepEqual(args, ['--check-eu-handoff']); return probe; }
+      assert.deepEqual(args, ['--open-eu-posting', euUrl, String(deadline)]);
+      const response = await fetch(new URL('/eu-fixture/jobs/42', fixtureOrigin), { redirect: 'error' });
+      assert.equal(response.status, 200); await response.body.cancel(); return accepted;
+    } };
+  for (const unavailable of [{ platform: 'linux' }, { installed: false }, { sessionName: 'Services' }, { isFile: () => false },
+    { launcher: '' }, { launcher: win32.join(install, 'other.exe') }, { nodePath: win32.join(install, 'node.exe') }]) {
+    let probed = false;
+    assert.equal(await createWindowsEuPostingHandoff({ ...handoffOptions, ...unavailable, runFile: async () => { probed = true; return probe; } }), undefined);
+    assert.equal(probed, false, 'Never probe an unsupported or unpinned executable');
+  }
+  for (const reply of [{ stdout: '', stderr: '' }, { stdout: 'eu-handoff-v0\r\n', stderr: '' }, { ...probe, stderr: 'no handler' }]) {
+    assert.equal(await createWindowsEuPostingHandoff({ ...handoffOptions, runFile: async () => reply }), undefined);
+  }
+  for (const reply of [{ stdout: '', stderr: '' }, probe, { ...accepted, stdout: 'noise\neu-handoff-accepted-v1' }, { ...accepted, stderr: 'uncertain' }, null]) {
+    const unconfirmed = await createWindowsEuPostingHandoff({ ...handoffOptions, runFile: async (_exe, args) => {
+      if (args[0] === '--check-eu-handoff') return probe;
+      if (reply === null) throw Error('Fixture helper timed out');
+      return reply;
+    } });
+    assert.equal(await unconfirmed(euUrl, deadline), false, 'An exit without explicit OS acceptance is not a handoff');
+  }
+  const handoff = await createWindowsEuPostingHandoff(handoffOptions);
+  for (const invalid of [jobUrl, `${euUrl}?next=other`, `${euUrl}#apply`, euUrl.replace('eu-fixture', 'other/../eu-fixture')]) {
+    assert.equal(await handoff(invalid, deadline), false);
+  }
+  for (const expired of [undefined, NaN, Date.now() - 1, Date.now() + 360_000]) assert.equal(await handoff(euUrl, expired), false);
+  assert.deepEqual(euRequests, []);
+  assert.equal(await handoff(euUrl, deadline), true); assert.deepEqual(euRequests, [['GET', '/eu-fixture/jobs/42']]); assert.equal(posts, 0);
   acquired = await acquirePipelineBrowser(runtime, { headless: true });
   const context = acquired.ctx, samples = new EventEmitter();
   assert.equal(await context.pages()[0].evaluate(() => navigator.webdriver), true, 'The paired browser must retain normal automation signals');
@@ -62,7 +103,8 @@ try {
   assert.equal(observed.before.session.ok, true); assert.equal(observed.after.session.ok, true);
   staleProbe = true;
   assert.equal((await manualAttempt()).after, undefined, 'A stale session must not inherit a previous positive observation');
-  console.log(JSON.stringify({ passed: true, manualOpenPosts: 0, humanPosts: posts, independentReceipt: true, staleSessionCredit: false }));
+  console.log(JSON.stringify({ passed: true, euHandoffGets: euRequests.length, euHandoffPosts: euRequests.filter(([method]) => method === 'POST').length,
+    manualOpenPosts: 0, humanPosts: posts, independentReceipt: true, staleSessionCredit: false }));
 } finally {
   await portal?.close(); await acquired?.cleanup();
   server.closeAllConnections(); if (server.listening) await new Promise(resolve => server.close(resolve));

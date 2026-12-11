@@ -7,6 +7,7 @@ import { CONFIG } from "../../config";
 import { toast } from "../../toast";
 import { btnGhost, btnPrimary, btnSm, Chip, Modal } from "../ui";
 import { importFromUrlWithFallback, sourceLabel, splitJobUrls, type ImportListOutcome } from "../../services/importJob";
+import { needsGreenhouseExactReview, parseGreenhousePostingUrl } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 import { addImportedJob, listJobs } from "../../services/jobs";
 import { decodeHtml } from "../../util";
 
@@ -20,15 +21,19 @@ interface Props {
   onClose: () => void;
   onImported: (jobs: JobPosting[]) => void;
   onApplyQueue: (jobs: JobPosting[]) => void;
+  onReviewExact?: (url: string) => void;
 }
 
-export function ImportModal({ onClose, onImported, onApplyQueue }: Props) {
+export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact }: Props) {
   const [url, setUrl] = useState("");
   const [results, setResults] = useState<{ url: string; job: JobPosting | null; error: string | null }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const input = url.trim();
+  const exactShortcut = !!onReviewExact && splitJobUrls(input).length === 1 && needsGreenhouseExactReview(input) && !!parseGreenhousePostingUrl(input, true);
 
   const preview = async () => {
+    if (exactShortcut && onReviewExact) { onReviewExact(input); onClose(); return; }
     const urls = splitJobUrls(url);
     if (!urls.length) { setError("Paste at least one job link — one per line."); return; }
     setBusy(true);
@@ -83,7 +88,7 @@ export function ImportModal({ onClose, onImported, onApplyQueue }: Props) {
           spellCheck={false}
         />
         <button className={btnPrimary + btnSm} onClick={() => void preview()} disabled={busy || !url.trim()}>
-          {busy ? "\u23F3 Reading\u2026" : "\uD83D\uDD0D Preview"}
+          {busy ? "\u23F3 Reading\u2026" : exactShortcut ? "Review this exact posting" : "\uD83D\uDD0D Preview"}
         </button>
       </div>
       <button

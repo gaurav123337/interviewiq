@@ -5,7 +5,7 @@ import path from 'node:path';
 import { getApplyAgentRuntimeContext } from './apply-agent-runtime.js';
 import { createPipelineTransport, createPipelineNotifyConfig } from './job-sites-db.js';
 import { createTelegramSender, formatJobNotification, formatRunNotification } from './telegram-notify-lib.js';
-import { createPortalBrowser } from './apply-portal-adapters.js';
+import { createPortalBrowser, createWindowsEuPostingHandoff } from './apply-portal-adapters.js';
 import { createPipelineWorker, PIPELINE_ENGINE_VERSION } from './apply-pipeline-worker-lib.js';
 
 export async function main(argv = process.argv, env = process.env, onState, shutdown) {
@@ -38,6 +38,8 @@ export async function main(argv = process.argv, env = process.env, onState, shut
   const notifySummary = sender ? batch => sender.send(options => formatRunNotification(batch, options), undefined, { summary: true }) : undefined;
   const signal = shutdown ? AbortSignal.any([shutdown, controller.signal]) : controller.signal;
   const worker = createPipelineWorker({ runtime, action, browser, signal, discover, notify, notifySummary,
+    // A synthetic worker must never dispatch a URL to the real desktop.
+    openEuPosting: synthetic ? undefined : await createWindowsEuPostingHandoff({ installed: argv.includes('--installed'), launcher: env.INTERVIEWIQ_COMPANION_LAUNCHER }),
     pollMs: synthetic ? 50 : 5000,
     onState: event => { console.log(JSON.stringify(event)); onState?.(event); } });
   const maxCycles = argv.includes('--once') ? 1 : synthetic ? Number(env.INTERVIEWIQ_APPLY_FIXTURE_CYCLES || 100) : Infinity;

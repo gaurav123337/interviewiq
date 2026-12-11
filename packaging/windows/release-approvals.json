@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "lockSha256": null,
+  "archives": { "runtime": null, "modules": null, "chromium": null, "chromium-headless-shell": null, "ffmpeg": null, "winldd": null },
+  "reviewers": { "windows-companion-signing": [], "windows-companion-publication": [] },
+  "publicationUsers": [],
+  "timestampService": null,
+  "policyWitnessOrigin": null
+}

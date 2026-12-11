@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCloudState, subscribeCloud } from "../../services/cloud";
 import { APPLY_AGENT_BINDINGS_CHANGED } from "../../services/applyAgent";
-import { agentReadiness, createPipelineClient, pipelineErrorMessage, type PipelineAnswer, type PipelineAgent, type PipelineBoard, type PipelineClient, type PipelineCommand, type PipelineCommandType, type PipelineLearning, type PipelineProfile, type PipelineQuestion, type PipelineRun, type PipelineSession, type PipelineSettingsRecord, type PipelineTask, type VerifiedFact } from "../../services/applyPipeline";
+import { agentReadiness, canOpenEuReview, createPipelineClient, pipelineErrorMessage, type PipelineAnswer, type PipelineAgent, type PipelineBoard, type PipelineClient, type PipelineCommand, type PipelineCommandType, type PipelineLearning, type PipelineProfile, type PipelineQuestion, type PipelineRun, type PipelineSession, type PipelineSettingsRecord, type PipelineTask, type VerifiedFact } from "../../services/applyPipeline";
 import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "../ui";
 import { PipelineProfileForm } from "./PipelineProfileForm";
 import { PipelineSettingsForm } from "./PipelineSettingsForm";
@@ -11,6 +11,7 @@ import { PipelineQuestionCard } from "./PipelineQuestionCard";
 import { PipelineMatchLearningCard } from "./PipelineMatchLearningCard";
 import { PipelineExactPosting } from "./PipelineExactPosting";
 import { describeTaskOutcome, PipelineTaskOutcome } from "./PipelineTaskOutcome";
+import { needsGreenhouseExactReview } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 interface Snapshot { agents: PipelineAgent[]; settings: PipelineSettingsRecord; runs: PipelineRun[]; tasks: PipelineTask[]; sessions: PipelineSession[] }
 interface PrivateSnapshot { profile: PipelineProfile | null; answers: PipelineAnswer[]; answersRevision: number; questions: PipelineQuestion[]; boards: PipelineBoard[]; learning: PipelineLearning | null; learningError: string | null }
 interface PostingSelection { url: string; requestId: number }
@@ -80,6 +81,8 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
   const questions = privateData?.questions.filter(question => question.taskIds.some(id => tasks.some(task => task.id === id))) ?? [];
   const portals = [...new Set([...sessions.map(session => session.portal), ...tasks.map(task => task.job.portal ?? new URL(task.job.jobUrl).hostname)])];
   const ownProfile = privateData?.profile;
+  const euHandoff = (task: PipelineTask) => !!snapshot && !stale && canOpenEuReview(task, runs.find(run => run.id === task.runId),
+    selectedAgent, ownProfile?.revision, snapshot.settings.revision, privateData?.answersRevision);
   const profileReady = !!ownProfile?.resumeApproved && !!ownProfile.facts.name && !!ownProfile.facts.email && Array.isArray(ownProfile.facts.skills?.value) && ownProfile.facts.skills.value.length > 0;
   const dirty = profileDirty || settingsDirty;
   const runnable = !!selectedAgent && !!snapshot?.settings.data.enabled && profileReady && !dirty && !stale;
@@ -350,13 +353,17 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
             {privateData.learningError && <p className="mt-2 text-[12px] text-warn">{privateData.learningError} Learning actions and manual-open commands are disabled. Existing controls and exact job links remain available.</p>}
             {!bindingId ? <p className="mt-2 text-[12px]">Select an agent to inspect its retained candidates.</p> : !tasks.length ? <p className="mt-2 text-[12px]">No retained tasks for this agent.</p> : <div className="mt-3 space-y-3">{tasks.filter(task => !!task.matchDecision || ["manual_actionable", "waiting_match_answer", "manual_applied", "user_skipped", "filtered", "waiting_review", "unsupported", "unverified"].includes(task.status)).map(task => <PipelineMatchLearningCard
               key={`${bindingId}:${task.id}:${task.profileRevision}:${task.settingsRevision}:${privateData.profile?.revision}:${snapshot.settings.revision}:${task.matchDecision?.status}:${privateData.learning ? "available" : "unavailable"}`}
-              task={task} outcomeLabel={describeTaskOutcome(task, runs.find(run => run.id === task.runId), readiness, privateData.learning?.receipts ?? []).label} learning={privateData.learning} profileRevision={privateData.profile?.revision} settingsRevision={snapshot.settings.revision} busy={busy} canEdit={canRun}
+              task={task} euHandoff={euHandoff(task)} outcomeLabel={describeTaskOutcome(task, runs.find(run => run.id === task.runId), readiness, privateData.learning?.receipts ?? []).label} learning={privateData.learning} profileRevision={privateData.profile?.revision} settingsRevision={snapshot.settings.revision} busy={busy} canEdit={canRun}
               onFeedback={async input => { await operation(client => client.recordMatchFeedback(input), () => "Match preference recorded for the displayed scope and revisions. Nothing was submitted or authorized; factual vetoes still apply."); }}
               onQuestion={async input => { await operation(client => client.answerMatchQuestion(input), () => input.answer === "yes" ? "Match answer recorded. Manually edit your verified profile and reapprove your exact resume before reconsideration. No skill was added and nothing was submitted." : "Match answer recorded. No profile facts or application permissions were created."); }}
               onReport={async input => { await operation(client => client.reportManualApplication(input), () => "Manual application self-report recorded. It is not observed evidence and gives no autonomy graduation credit."); }}
               onGrant={async input => { await operation(client => client.grantMatchAutonomy(input), () => "Scoped autonomy granted after server checks, bound to this similarity, portal, revisions and expiry. Pipeline settings were not enabled; factual safety checks still apply."); }}
               onOpen={async () => {
-                const result = await operation(client => client.requestCommand(bindingId, "open_manual", { taskId: task.id }), () => "Exact manual-open command queued. The local agent may only open this job, never fill or click Apply. An independently observed manual receipt is required; queue acknowledgement is not submission proof.");
+                const eu = needsGreenhouseExactReview(task.job.jobUrl);
+                if (eu && !euHandoff(task)) { setMessage("Use the original posting link; a current compatible computer is required for handoff."); return; }
+                const result = await operation(client => client.requestCommand(bindingId, "open_manual", { taskId: task.id }), () => eu
+                  ? "Manual link handoff requested. No application was sent and no receipt was recorded."
+                  : "Exact manual-open command queued. The local agent may only open this job, never fill or click Apply. An independently observed manual receipt is required; queue acknowledgement is not submission proof.");
                 if (result) setCommand(result);
               }}
             />)}</div>}

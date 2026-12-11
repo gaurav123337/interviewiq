@@ -1,10 +1,40 @@
 /* Concrete, fixed-contract Playwright I/O. Decision rules live in the pure
  * libraries; no page text can provide selectors, JavaScript or candidate facts. */
+import { execFile } from 'node:child_process';
+import { lstatSync } from 'node:fs';
+import { win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { adapterForJob, validateAdapterRedirect, validateAdapterSession, validatePublicJobUrl } from './apply-adapters-lib.js';
+import { adapterForJob, euGreenhousePostingId, validateAdapterRedirect, validateAdapterSession, validatePublicJobUrl } from './apply-adapters-lib.js';
 import { acquirePipelineBrowser } from './apply-browser.js';
 import { classifyQuestion, isTrustedResumeField } from './apply-pipeline-lib.js';
+
+// Only the installed companion can attest that Windows accepted this URL handoff. A CLI,
+// older launcher, missing HTTPS handler, or silent zero exit cannot make that claim.
+export async function createWindowsEuPostingHandoff({ installed = false, platform = process.platform, launcher, nodePath = process.execPath,
+  sessionName = process.env.SESSIONNAME, isFile = file => lstatSync(file, { throwIfNoEntry: false })?.isFile(), runFile = promisify(execFile) } = {}) {
+  if (installed !== true || platform !== 'win32' || !/^(?:Console|RDP-Tcp#\d+)$/i.test(sessionName || '')) return undefined;
+  const exe = win32.normalize(fileURLToPath(new URL('../InterviewIQCompanion.exe', import.meta.url))), root = win32.dirname(exe);
+  // The environment and PATH never select a binary. Both the launcher and running Node
+  // must belong to the same installed payload as this module.
+  if (launcher?.toLowerCase() !== exe.toLowerCase() || nodePath?.toLowerCase() !== win32.join(root, 'runtime', 'node.exe').toLowerCase()) return undefined;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:SystemRoot|windir|SystemDrive|SessionName|ProgramFiles(?:\(x86\))?|ProgramData|UserProfile|AppData|LocalAppData|Temp|Tmp)$/i.test(key)));
+  const acknowledge = async (args, expected, timeout) => {
+    try {
+      const result = await runFile(exe, args, { shell: false, cwd: root, windowsHide: true, encoding: 'utf8', timeout, maxBuffer: 1024, env });
+      return result?.stderr === '' && [expected, `${expected}\n`, `${expected}\r\n`].includes(result.stdout);
+    } catch { return false; }
+  };
+  try { if (!isFile(exe)) return undefined; } catch { return undefined; }
+  if (!await acknowledge(['--check-eu-handoff'], 'eu-handoff-v1', 5000)) return undefined;
+  return async (url, deadline) => {
+    const remaining = deadline - Date.now();
+    if (!euGreenhousePostingId(url) || !Number.isSafeInteger(deadline) || remaining <= 0 || remaining > 300_000) return false;
+    return acknowledge(['--open-eu-posting', url, String(deadline)], 'eu-handoff-accepted-v1', Math.min(10_000, remaining));
+  };
+}
 
 function readFormNodes(nodes) {
   const out = [], radios = new Set();

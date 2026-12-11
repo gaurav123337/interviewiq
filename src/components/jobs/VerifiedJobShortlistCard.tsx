@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPipelineClient, pipelineErrorMessage, type PipelineClient, type SavedReviewPosting, type VerifiedJobMatch, type VerifiedJobShortlist } from "../../services/applyPipeline";
 import { getCloudState } from "../../services/cloud";
-import { sourceLabel } from "../../services/importJob";
+import { postingCapabilityLabel, sourceLabel } from "../../services/importJob";
 import { getJobFeedStatus, type JobFeedStatus } from "../../services/jobs";
 import { parseGreenhousePostingUrl } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 import { btnGhost, btnPrimary, btnSm, cardCls } from "../ui";
@@ -19,12 +19,15 @@ function MatchRows({ items, onReview }: { items: VerifiedJobMatch[]; onReview: (
   return <ul className="space-y-2">
     {items.map(item => {
       const { id, job, state, reason } = item;
-      const exactUrl = state !== "rejected" ? postingIdentity(item)?.url : undefined;
+      const posting = postingIdentity(item);
+      const exactUrl = state !== "rejected" ? posting?.url : undefined;
+      const capability = postingCapabilityLabel(job.source ?? "", job.jobUrl, state === "rejected");
       return <li className="rounded-lg border border-line/10 p-3" key={id}>
         <h5 className="font-semibold">{job.title}</h5>
         <p className="text-sm text-fnt">{job.company}{job.location && ` · ${job.location}`} · {sourceLabel(job.source ?? "")}</p>
         <p className="text-xs text-mut">Confirmed skill match: {item.score === null ? "Not scored" : `${item.score}%`}{job.postedAt && ` · Published ${new Date(job.postedAt).toLocaleDateString()}`}</p>
-        {item.matched.length > 0 && <p className="text-sm">Matched: {item.matched.map(group => group.join(" or ")).join(", ")}</p>}
+        <p className="text-xs text-mut" aria-label="Posting capabilities">{capability}</p>
+        {!!item.matched.length && <p className="text-sm">Matched: {item.matched.map(group => group.join(" or ")).join(", ")}</p>}
         {item.missing.length > 0 && <p className="text-sm">Missing or unconfirmed: {item.missing.map(group => group.join(" or ")).join(", ")}</p>}
         {reason && <p className="text-sm text-warn">{matchReason(reason)}</p>}
         <div className="mt-2 flex gap-2">
@@ -137,7 +140,7 @@ export function VerifiedJobShortlistCard({ userId, canDiscover, matchRevision, o
     </section>
     <section aria-label="Saved postings for manual review" className="space-y-2 border-t border-line/10 pt-3">
       <h4 className="font-bold">Saved postings for manual review</h4>
-      <p className="text-sm text-fnt">Save a specific Naukri or LinkedIn link privately. InterviewIQ does not fetch the posting or ask the worker to open it.</p>
+      <p className="text-sm text-fnt">Private link save · Manual review on the original site · No automatic submission. InterviewIQ does not fetch these Naukri or LinkedIn postings or ask the worker to open them.</p>
       {canDiscover && <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void save(); }}>
         <label htmlFor={label} className="text-sm">Naukri or LinkedIn posting URL
           <input id={label} className="inp mt-1 block w-full" type="url" required maxLength={2048} value={url} disabled={busy} onChange={event => setUrl(event.target.value)} />

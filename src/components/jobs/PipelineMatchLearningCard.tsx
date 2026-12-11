@@ -1,12 +1,13 @@
 import { useState } from "react";
+import { needsGreenhouseExactReview } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 import { manualReceiptsForTask, type PipelineFeedbackScope, type PipelineFeedbackVerdict, type PipelineLearning, type PipelineLearningConfirmation, type PipelineMatchAnswer, type PipelineTask } from "../../services/applyPipeline";
 import { btnGhost, btnPrimary, btnSm } from "../ui";
 
 /** Match answers/preferences never update facts, reserve submission, or turn on
     settings. Only revision-bound proof from learning.list can offer graduation. */
-export function PipelineMatchLearningCard({ task, outcomeLabel, learning, profileRevision, settingsRevision, busy, canEdit, onFeedback, onQuestion, onReport, onGrant, onOpen }: {
+export function PipelineMatchLearningCard({ task, outcomeLabel, learning, profileRevision, settingsRevision, busy, canEdit, euHandoff, onFeedback, onQuestion, onReport, onGrant, onOpen }: {
   task: PipelineTask; outcomeLabel: string; learning: PipelineLearning | null; profileRevision: number | undefined; settingsRevision: number;
-  busy: boolean; canEdit: boolean;
+  busy: boolean; canEdit: boolean; euHandoff?: boolean;
   onFeedback: (input: PipelineLearningConfirmation & { scope: PipelineFeedbackScope; verdict: PipelineFeedbackVerdict }) => Promise<void>;
   onQuestion: (input: PipelineLearningConfirmation & { answer: PipelineMatchAnswer }) => Promise<void>;
   onReport: (input: PipelineLearningConfirmation) => Promise<void>;
@@ -37,6 +38,16 @@ export function PipelineMatchLearningCard({ task, outcomeLabel, learning, profil
   const validExpiry = remaining > 0 && remaining <= 30 * 86400000;
   const answered = learning?.questions.filter(row => row.taskId === task.id && bound(row));
   const receipts = manualReceiptsForTask(task, learning?.receipts ?? []);
+  if (needsGreenhouseExactReview(task.job.jobUrl)) return <article aria-label={`Match learning: ${task.job.title}`} className="rounded-lg border border-line/10 bg-deep/40 p-3 text-[12px]">
+    <h5 className="text-[13px] font-bold">{task.job.title}</h5>
+    <p>{task.job.company} · {task.job.location} · {outcomeLabel}</p>
+    <p className="my-2">Greenhouse EU · Manual review only. Opening the link does not fill a form, submit an application or record a receipt.</p>
+    <div className="flex flex-wrap gap-2">
+      <a className={btnGhost + btnSm} href={task.job.jobUrl} target="_blank" rel="noopener noreferrer">View exact job</a>
+      <button type="button" className={btnGhost + btnSm} disabled={disabled || !euHandoff} onClick={() => { if (euHandoff) void onOpen(); }}>Open exact job on local agent</button>
+    </div>
+    {!euHandoff && <p className="mt-1 text-mut">Use the original link in your browser. A paired-PC handoff requires a current exact review approval and a compatible online companion.</p>}
+  </article>;
   return <article aria-label={`Match learning: ${task.job.title}`} className="rounded-lg border border-line/10 bg-deep/40 p-3 text-[12px]">
     <h5 className="text-[13px] font-bold">{task.job.title}</h5>
     <p>{task.job.company} · {task.job.location} · {outcomeLabel}</p>

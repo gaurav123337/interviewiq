@@ -3,12 +3,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { adapterForJob, validateSubmissionEvidence } from './apply-adapters-lib.js';
+import { adapterForJob, euGreenhousePostingId, validateSubmissionEvidence } from './apply-adapters-lib.js';
 import { buildVerifiedResume, classifyQuestion, decideVerifiedJob, isTrustedResumeField, questionBatchKey, resolveVerifiedAnswer, validateInPlaceApplication, validateVerifiedProfile } from './apply-pipeline-lib.js';
 
 export const PIPELINE_ENGINE_VERSION = 'paired-worker/1.1.0';
-const capabilities = ['leased-tasks', 'verified-answer-bank', 'job-bound-receipts', 'human-signin', 'session-check', 'verified-match-learning'];
+const baseCapabilities = ['leased-tasks', 'verified-answer-bank', 'job-bound-receipts', 'human-signin', 'session-check', 'verified-match-learning'];
+const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const iso = () => new Date().toISOString();
 const hash = value => createHash('sha256').update(value).digest('hex');
 const terminalAuth = error => ['PIPELINE_REVOKED', 'PIPELINE_STALE'].includes(error?.code);
@@ -36,6 +38,26 @@ function assertTask(task, bindingId) {
     || typeof task.lease_nonce !== 'string' || !Number.isFinite(Date.parse(task.lease_until))
     || Date.parse(task.lease_until) <= Date.now() || task.status !== 'in_progress'
     || task.target_binding_id && task.target_binding_id !== bindingId) throw new Error('Malformed or stale claimed task');
+}
+// PostgreSQL writes zoned ISO timestamps with up to six fractional digits. Keep their
+// order at database precision; Date.parse alone rounds reversed sub-millisecond claims together.
+function commandMicros(value) {
+  const stamp = typeof value === 'string' && /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,6}))?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+  if (!stamp) return NaN;
+  const day = Date.parse(`${stamp[1]}T00:00:00Z`);
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== stamp[1]) return NaN;
+  const micros = Date.parse(value) * 1000 + Number((stamp[2] || '').padEnd(6, '0').slice(3));
+  return Number.isSafeInteger(micros) ? micros : NaN;
+}
+function euHandoffDeadline(command, claimStarted) {
+  const now = Date.now(), created = commandMicros(command.created_at), claimed = commandMicros(command.claimed_at);
+  const maximum = created + 300_000_000, expires = Object.hasOwn(command, 'expiresAt') ? commandMicros(command.expiresAt) : maximum;
+  if (command.status !== 'claimed' || !(created <= claimed && claimed <= (now + 5000) * 1000 && claimed < expires && expires <= maximum)) return null;
+  // Only tolerate skew on a server stamp slightly ahead of the local clock, never on
+  // expiry. Charge the full claim round trip and time behind earlier commands to the server clock.
+  const serverNow = claimed + Math.ceil((performance.now() - claimStarted) * 1000);
+  const remainingMs = Math.floor((expires - Math.max(now * 1000, serverNow)) / 1000);
+  return remainingMs > 0 ? now + remainingMs : null;
 }
 function safeError(error) {
   return terminalAuth(error) ? 'Authorization or task lease rejected' : error?.code === 'PIPELINE_OFFLINE'
@@ -81,8 +103,9 @@ export function verifyApprovedResumeArtifact(artifact, profile, runtime) {
   return artifact.path;
 }
 
-export function createPipelineWorker({ runtime, action, browser, signal, notify, notifySummary, discover,
+export function createPipelineWorker({ runtime, action, browser, openEuPosting, signal, notify, notifySummary, discover,
   pollMs = 5000, leaseSeconds = 90, maxSteps = 30, maxTaskMs = 120000, onState = () => {} } = {}) {
+  const capabilities = () => typeof openEuPosting === 'function' ? [...baseCapabilities, 'greenhouse-eu-manual-open'] : baseCapabilities;
   if (runtime?.mode !== 'paired' || typeof action !== 'function' || !browser) throw new Error('Paired worker dependencies required');
   if (!Number.isSafeInteger(leaseSeconds) || leaseSeconds < 30 || leaseSeconds > 300) throw new Error('Invalid task lease duration');
   mkdirSync(runtime.stateRoot, { recursive: true });
@@ -118,7 +141,7 @@ export function createPipelineWorker({ runtime, action, browser, signal, notify,
     writeFileSync(temporary, JSON.stringify(ledger), { mode: 0o600 }); renameSync(temporary, ledgerPath);
   };
   async function heartbeat() {
-    await call('agent.heartbeat', { engineVersion: PIPELINE_ENGINE_VERSION, capabilities,
+    await call('agent.heartbeat', { engineVersion: PIPELINE_ENGINE_VERSION, capabilities: capabilities(),
       status: paused ? 'paused' : 'ready', ...(profileMetadata ? { profileMetadata } : {}) });
   }
   async function readLearning() {
@@ -157,12 +180,37 @@ export function createPipelineWorker({ runtime, action, browser, signal, notify,
     return decision;
   }
   async function commands() {
+    const claimStarted = performance.now();
     const data = await call('commands.claim', { limit: 10 });
     if (!Array.isArray(data.commands)) throw new Error('Malformed agent commands');
     for (const command of data.commands) {
-      if (command.binding_id !== runtime.bindingId || typeof command.claim_nonce !== 'string' || !command.claim_nonce) throw new Error('Wrong command binding or missing claim nonce');
+      if (stopped || signal?.aborted) return;
+      if (!uuid(command?.binding_id) || command.binding_id !== runtime.bindingId || !uuid(command.id) || !uuid(command.claim_nonce)) throw new Error('Wrong command binding or invalid claim fence');
       const commandReport = (status, reason) => call('commands.report', { commandId: command.id, claimNonce: command.claim_nonce,
         status, ...(reason ? { reason } : {}) });
+      const euId = euGreenhousePostingId(command.job?.jobUrl);
+      if (command.reviewPolicy != null || euId !== null) {
+        // Only commands.claim can attest the current exact review approval. Never route a scoped
+        // claim (even one with a wrong host) through the ordinary receipt-observing manual adapter.
+        const args = command.args;
+        if (command.reviewPolicy !== 'eu_navigation_only' || command.type !== 'open_manual' || !euId
+          || command.job.source !== 'greenhouse' || command.job.externalId !== euId || !uuid(command.task_id)
+          || args?.taskId !== command.task_id || Object.keys(args).length !== 1 || !Object.hasOwn(args, 'taskId')
+          || typeof openEuPosting !== 'function' || loginPending) {
+          await commandReport('failed', 'Exact navigation-only handoff unavailable');
+          continue;
+        }
+        const deadline = euHandoffDeadline(command, claimStarted);
+        if (deadline === null) {
+          await commandReport('failed', 'Manual navigation request expired or its server timestamps could not be verified');
+          continue;
+        }
+        let handedOff = false;
+        try { handedOff = await openEuPosting(command.job.jobUrl, deadline) === true; } catch { /* No second launch on uncertainty. */ }
+        if (!handedOff) openEuPosting = undefined; // Withdraw the capability until startup checks the desktop again.
+        await commandReport(handedOff ? 'done' : 'failed', handedOff ? 'Posting link handed to Windows for manual review only' : 'Posting link handoff could not be confirmed; restart the companion to recheck');
+        continue;
+      }
       if (command.type === 'pause' || command.type === 'resume') {
         paused = command.type === 'pause';
         await commandReport('done');
@@ -425,7 +473,7 @@ export function createPipelineWorker({ runtime, action, browser, signal, notify,
       await loginPending?.promise.catch(() => {});
       await browser.close();
       // A final heartbeat is best-effort only, never a reason to keep a revoked worker alive.
-      await action('agent.heartbeat', { engineVersion: PIPELINE_ENGINE_VERSION, capabilities, status: 'offline',
+      await action('agent.heartbeat', { engineVersion: PIPELINE_ENGINE_VERSION, capabilities: capabilities(), status: 'offline',
         ...(profileMetadata ? { profileMetadata } : {}) }).catch(() => {});
       emit('offline');
     }

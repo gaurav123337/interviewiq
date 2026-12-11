@@ -25,4 +25,8 @@ export interface PortalBrowser {
   review?(job: ApplyTaskJob, question: ReviewQuestion, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<{ opened: boolean }>;
   close(): Promise<void>;
 }
+export function createWindowsEuPostingHandoff(options?: {
+  installed?: boolean; platform?: NodeJS.Platform; launcher?: string; nodePath?: string; sessionName?: string; isFile?: (path: string) => boolean;
+  runFile?: (executable: string, args: string[], options: import('node:child_process').ExecFileOptions) => Promise<unknown>;
+}): Promise<((canonicalUrl: string, deadline: number) => Promise<boolean>) | undefined>;
 export function createPortalBrowser(runtime: PairedApplyAgentRuntimeContext, options?: { fixtureOrigin?: string; headless?: boolean; acquire?: typeof import('./apply-browser.js').acquirePipelineBrowser }): PortalBrowser;

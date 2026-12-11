@@ -16,7 +16,7 @@ export class ExactGreenhouseError extends Error {
 export async function loadExactGreenhouse(raw: string, request = safeFetch) {
   const target = parseGreenhousePostingUrl(raw, true);
   if (!target) throw new ExactGreenhouseError("Paste the direct HTTPS link to one Greenhouse job posting.", 400);
-  const options = { timeoutMs: 8000, maxRedirects: 0 };
+  const options = { timeoutMs: 8000, maxRedirects: 0, allowDestination: (url: URL) => url.origin === "https://boards-api.greenhouse.io" };
   const boardUrl = `${API}/${target.board}`;
   async function get(url: string, limit: number): Promise<Record<string, unknown>> {
     let response: Response;
@@ -32,7 +32,8 @@ export async function loadExactGreenhouse(raw: string, request = safeFetch) {
   const data = await get(`${boardUrl}/jobs/${target.externalId}`, 300_000);
   // Even when the input was an alias, the provider must attest a public posting URL.
   const canonical = parseGreenhousePostingUrl(data.absolute_url);
-  if (String(data.id) !== target.externalId || canonical?.board !== target.board || canonical.externalId !== target.externalId) {
+  if (!canonical || String(data.id) !== target.externalId || canonical.board !== target.board || canonical.externalId !== target.externalId
+    || (target.region !== null && target.region !== canonical.region)) {
     throw new ExactGreenhouseError("Greenhouse returned a different posting identity.", 502);
   }
   const title = text(data.title, 200);

@@ -2,9 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { APPLY_AGENT_BINDINGS_CHANGED, createPairingCode, listAgentBindings, revokeAgentBinding, type ApplyAgentBinding, type PairingCode } from "../../services/applyAgent";
 import { checkLocalApplyAgent, type LocalAgentState } from "../../services/applyAgentBridge";
 import { btnDanger, btnGhost, btnPrimary, btnSm, Chip } from "../ui";
-import { CompanionSetupApproval, companionInstallerUrl, useCompanionSetupId } from "./CompanionSetupApproval";
-
-const WINDOWS_INSTALLER = companionInstallerUrl(import.meta.env.VITE_APPLY_WINDOWS_INSTALLER_URL);
+import { CompanionSetupApproval, WindowsCompanionSetup, useCompanionSetupId } from "./CompanionSetupApproval";
+import { parsePublicRelease } from "../../../scripts/verify-companion-release-public.js";
 
 export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
   const [bindings, setBindings] = useState<ApplyAgentBinding[] | null>(null);
@@ -13,7 +12,8 @@ export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [local, setLocal] = useState<LocalAgentState | "checking" | null>(null);
   const setupId = useCompanionSetupId();
-  const windows = /Windows/i.test(navigator.userAgent);
+  const windows = /\bWindows NT\b/i.test(navigator.userAgent);
+  const installer = canPair && windows ? parsePublicRelease(import.meta.env.__APP_WINDOWS_COMPANION_RELEASE) : null;
   const onlyRevoked = !!bindings?.length && bindings.every(binding => binding.revoked_at);
   const refresh = useCallback(async (notify = false) => {
     try {
@@ -47,23 +47,20 @@ export default function ApplyAgentPanel({ canPair }: { canPair: boolean }) {
     <section id="personal-agent-setup" tabIndex={-1} className="mt-4 rounded-xl border border-line/10 bg-deep/40 p-4" aria-label="Personal agent">
       <h4 className="text-[14px] font-bold">🔗 Your personal agent</h4>
       <p className="mt-1 text-[12px] text-fnt">Pair your local runner with this account. It gets a revocable token—not the project service key. Browser sessions and reports stay in its private local directory.</p>
-      {canPair && setupId && <CompanionSetupApproval key={setupId} id={setupId} onPaired={onPaired} />}
-      {canPair && windows && WINDOWS_INSTALLER && <div className="mt-3 space-y-2 text-[12px]">
-        <a className={btnPrimary + btnSm} href={WINDOWS_INSTALLER}>Set up on Windows</a>
-        <p>Open the downloaded InterviewIQ installer once. It includes everything the companion needs, and opens Jobs to approve this computer. No terminal commands.</p>
-        <p>Already installed? Open InterviewIQ Companion from Start. For a revoked device, use InterviewIQ Companion (Repair) after revoking that device in Jobs.</p>
-      </div>}
-      {(!windows || !WINDOWS_INSTALLER) && <div className="mt-3 flex flex-wrap gap-2">
-        <button className={btnPrimary + btnSm} disabled={busy || !canPair} onClick={() => void create()}>Create pairing code</button>
-      </div>}
+      {canPair && windows && setupId && <CompanionSetupApproval key={setupId} id={setupId} onPaired={onPaired} />}
+      {canPair && windows && <WindowsCompanionSetup release={installer} />}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {installer && <span className="text-[12px] text-mut">Manual pairing or another computer:</span>}
+        <button className={(installer ? btnGhost : btnPrimary) + btnSm} disabled={busy || !canPair} onClick={() => void create()}>Create pairing code</button>
+      </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <button className={btnGhost + btnSm} disabled={busy} onClick={() => { setError(null); void refresh(true); }}>Refresh agents</button>
       </div>
       {canPair && <div className="mt-3 space-y-2 text-[12px]">
-        {(!windows || !WINDOWS_INSTALLER) && <>
-          <p>Install Chromium once with <code>npm run apply:setup</code>, then run <code>npm run apply:companion</code> on the computer that will process jobs.</p>
+        <details open={!installer}><summary>Manual pairing instructions</summary>
+          <p>On the computer that will process jobs, start from an InterviewIQ checkout with Node 22 and its dependencies installed. Install Chromium once with <code>npm run apply:setup</code>, then run <code>npm run apply:companion</code>.</p>
           {onlyRevoked ? <p>The old binding stays revoked. To pair again, run <code>npm run apply:companion -- --repair</code> and give it a new one-time code.</p> : <p>If this computer is already paired to this account, restart the companion without a new code.</p>}
-        </>}
+        </details>
         <button className={btnGhost + btnSm} disabled={local === "checking"} onClick={async () => { setLocal("checking"); setLocal(await checkLocalApplyAgent()); }}>Check this computer</button>
         {local && <p role="status">{{ checking: "Looking for the companion…", available: "Local companion detected. Refresh agents to check your account pairing and worker status.", incompatible: "Local companion version is incompatible. Update the companion and try again.", unreachable: "Local companion could not be reached. Start it and check your browser’s local-network permission. Your cloud pairing has not changed." }[local]}</p>}
       </div>}

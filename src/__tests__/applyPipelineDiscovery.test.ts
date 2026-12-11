@@ -13,6 +13,13 @@ describe("private keyless ATS discovery", () => {
     }
     expect(planDiscoveryBoards([board, board])).toHaveLength(1);
   });
+  it("does not discover EU boards or ingest EU postings through a US board", () => {
+    const jobUrl = "https://job-boards.eu.greenhouse.io/example/jobs/42";
+    expect(discoveryBoardPlan({ id: "eu", url: "https://job-boards.eu.greenhouse.io/example" })).toBeNull();
+    expect(boardCandidateFromPosting({ jobUrl })).toBeNull();
+    const us = discoveryBoardPlan({ id: "us", url: "https://job-boards.greenhouse.io/example" })!;
+    expect(parseDiscoveryJobs(us, { jobs: [{ id: 42, title: "Engineer", absolute_url: jobUrl }] })).toEqual([]);
+  });
   it("recognizes boards from real job URLs without inventing a website", () => {
     expect(boardCandidateFromPosting({ jobUrl: "https://jobs.ashbyhq.com/example/posting-123", company: "Example" })).toEqual({ url: "https://jobs.ashbyhq.com/example", label: "Example", type: "ashby" });
     expect(boardCandidateFromPosting({ jobUrl: "https://unknown.test/jobs/123" })).toBeNull();

@@ -1,6 +1,7 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { readCompanionBuildManifest } from "./scripts/verify-companion-release.mjs";
 
 /* Strict Content-Security-Policy (docs/app-security.md G2), injected into the
    BUILT index.html only — dev keeps no CSP so Vite's inline react-refresh
@@ -92,6 +93,7 @@ export default defineConfig({
       }
       const version = `${pkg.version}+${shortCommit}`;
       return {
+        "import.meta.env.__APP_WINDOWS_COMPANION_RELEASE": JSON.stringify(JSON.stringify(readCompanionBuildManifest(process.env))),
         "import.meta.env.__APP_VERSION": JSON.stringify(version),
         "import.meta.env.__APP_SHORT_COMMIT": JSON.stringify(shortCommit),
         "import.meta.env.__APP_BUILD_DATE": JSON.stringify(new Date().toISOString()),

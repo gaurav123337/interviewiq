@@ -42,7 +42,7 @@ export function PipelineExactPosting({ agentLabel, busy, canQueue, profileRevisi
   const stale = post !== null && (post.profileRevision !== (profileRevision ?? null) || post.settingsRevision !== settingsRevision || post.answersRevision !== (answersRevision ?? null));
   return <section className="rounded-xl border border-line/10 p-4" aria-label="Review one exact posting">
     <h4 className="text-base font-bold">Review one exact posting</h4>
-    <p className="mt-1 text-sm text-fnt">Paste one Greenhouse job link. Previewing never queues or submits a job.</p>
+    <p className="mt-1 text-sm text-fnt">Paste one public Greenhouse posting or its recommendation link. Greenhouse EU supports manual review only. Previewing never queues or submits a job.</p>
     <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={async event => { event.preventDefault(); if (!url.trim() || busy) return; reset(); setPost(null); setPost(await onImport(url)); }}>
       <label htmlFor={id} className="text-sm">Greenhouse posting URL<input id={id} className="inp mt-1 block w-full" type="url" required maxLength={2048} value={url} disabled={busy} onChange={event => { setUrl(event.target.value); setPost(null); reset(); }} /></label>
       <button type="submit" className={btnGhost + btnSm} disabled={busy || !url.trim()}>Preview posting</button>
@@ -50,7 +50,9 @@ export function PipelineExactPosting({ agentLabel, busy, canQueue, profileRevisi
     {post && <div className="mt-3 space-y-2 text-sm">
       <Chip tone={post.state === "shortlist" ? "ok" : "default"}>{post.state === "shortlist" ? "Shortlist" : post.state === "rejected" ? "Rejected" : "Needs review"}</Chip>
       <p><a className="font-semibold underline" href={post.job.jobUrl} target="_blank" rel="noopener noreferrer">{post.job.title}</a> · {post.job.company}{post.job.location ? ` · ${post.job.location}` : ""}</p>
-      <p className="break-all">Greenhouse posting: {post.job.jobUrl}</p>
+      <p className="break-all">{post.reviewPolicy === "manual_only" ? "Greenhouse EU posting" : "Greenhouse posting"}: {post.job.jobUrl}</p>
+      <p>Published: {post.job.postedAt ? new Date(post.job.postedAt).toLocaleDateString() : "Unknown"}</p>
+      {post.reviewPolicy === "manual_only" && <p className="text-sm">Exact preview · Manual review only. Auto-submit is unavailable for Greenhouse EU.</p>}
       <p>Confirmed skill match: {post.score === null ? "Not scored" : `${post.score}%`} · Computer: {agentLabel} · Résumé revision: {post.profileRevision ?? "not confirmed"}</p>
       <p>Posting version: {post.version} · Preferences: {post.settingsRevision ?? "not saved"} · Answers: {post.answersRevision ?? "not confirmed"}</p>
       {!!post.matched.length && <p>Matched: {post.matched.map(group => group.join(" or ")).join(", ")}</p>}
@@ -66,11 +68,11 @@ export function PipelineExactPosting({ agentLabel, busy, canQueue, profileRevisi
         <fieldset className="space-y-1" disabled={busy || stale || !canQueue}>
           <legend className="font-semibold">Execution mode for this posting</legend>
           <label className="block"><input type="radio" name={id} checked={mode === "review"} onChange={() => { setMode("review"); setConfirm(false); approval.current = null; }} /> Review only</label>
-          <label className="block"><input type="radio" name={id} checked={mode === "auto"} disabled={!post.autoAllowed} onChange={() => { setMode("auto"); setConfirm(false); approval.current = null; }} /> Auto-submit this posting</label>
-          {!post.autoAllowed && <p className="text-mut">Auto-submit requires your enabled preference and a current scoped grant for this flow.</p>}
+          <label className="block"><input type="radio" name={id} checked={mode === "auto"} disabled={post.reviewPolicy === "manual_only" || !post.autoAllowed} onChange={() => { setMode("auto"); setConfirm(false); approval.current = null; }} /> Auto-submit this posting</label>
+          {post.reviewPolicy !== "manual_only" && !post.autoAllowed && <p className="text-mut">Auto-submit requires your enabled preference and a current scoped grant for this flow.</p>}
           <label className="block"><input type="checkbox" checked={confirm} onChange={event => setConfirm(event.target.checked)} /> {mode === "auto" ? "I authorize automatic submission to this exact posting only." : "I approve this exact posting for manual review only."}</label>
         </fieldset>
-        <button type="button" className={btnPrimary + btnSm} disabled={busy || stale || !canQueue || !confirm || mode === "auto" && !post.autoAllowed} onClick={async () => {
+        <button type="button" className={btnPrimary + btnSm} disabled={busy || stale || !canQueue || !confirm || mode === "auto" && (post.reviewPolicy === "manual_only" || !post.autoAllowed)} onClick={async () => {
           approval.current ??= crypto.randomUUID();
           const run = await onQueue(post, mode, approval.current);
           if (run) { reset(); setPost(null); setUrl(""); }

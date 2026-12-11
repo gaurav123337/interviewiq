@@ -282,6 +282,18 @@ describe("feed services", () => {
     expect(jobs.some(j => j.source === "playwright" && j.company === "Acme")).toBe(true);
   });
 
+  it("keeps equally titled US and EU postings distinct and prefers the regional EU cache row", async () => {
+    const url = "https://job-boards.eu.greenhouse.io/valtech/jobs/5036466101", id = "5036466101";
+    const base = { source: "greenhouse", external_id: id, title: "Frontend Developer", company: "Valtech", location: "Bengaluru", url, description: "Legacy snapshot", skills: [], posted_at: null };
+    const rows = [base, { ...base, external_id: `eu:valtech:${id}`, url: `${url}?gh_src=fixture`, description: "Regional snapshot" },
+      { ...base, url: url.replace("job-boards.eu.", "job-boards.") }];
+    from.mockReturnValue({ select: vi.fn(() => ({ eq: (_key: string, source: string) => ({ order: () => ({ limit: async () => ({ data: source === "greenhouse" ? rows : [], error: null }) }) }) })) });
+    const { loadJobsFromCloud, dedupeJobs } = await import("../services/jobs");
+    const jobs = await loadJobsFromCloud();
+    expect(jobs).toHaveLength(2); expect(dedupeJobs(jobs)).toHaveLength(2);
+    expect(jobs.find(j => j.url === url)).toMatchObject({ id: `greenhouse:eu:valtech:${id}`, externalId: id, description: "Regional snapshot" });
+    expect(jobs.find(j => j.url !== url)?.id).toBe(`greenhouse:${id}`);
+  });
   it("retains Workday alongside existing sources in the browser feed and cache", async () => {
     const rows = {
       workday: [{ source: "workday", external_id: "mastercard/CorporateCareers/R123", title: "Engineer", company: "Mastercard", description: "", url: "https://mastercard.wd1.myworkdayjobs.com/en-US/CorporateCareers/job/Engineer_R123", posted_at: null }],

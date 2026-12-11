@@ -14,6 +14,7 @@ export interface VerifiedDomainEvidence {
   domain: string; adapter: Exclude<PortalId, 'unknown' | 'linkedin'>; verifiedAt: string;
   formActionUrl: string; requiredFields: string[]; jobIdentity: string; source: 'observed';
 }
+export function euGreenhousePostingId(url: unknown): string | null;
 export function validatePublicJobUrl(url: unknown, options?: { allowedHosts?: readonly string[] }): { ok: boolean; url?: string; hostname?: string; reason: string };
 export function adapterForJob(job: Partial<ApplyTaskJob> | string, options?: { overrides?: { autoSubmit?: boolean }; domainEvidence?: VerifiedDomainEvidence; now?: number }): PortalAdapter;
 export function clampPortalPolicy(adapter: PortalAdapter, overrides?: { autoSubmit?: boolean }): PortalAdapter;

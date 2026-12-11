@@ -92,9 +92,37 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  # Inspect the separate signing workflow with a read-only token, never the Pages publisher's token.
+  companion-release:
+    if: ${{ vars.APPLY_WINDOWS_INSTALLER_URL != '' && github.repository == 'gaurav123337/interviewiq' && github.ref == 'refs/heads/main' && github.ref_protected }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      manifest: ${{ steps.verify.outcome == 'success' && steps.verify.outputs.manifest || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify optional Windows companion release
+        id: verify
+        continue-on-error: true # A failed installer check removes the link, not the unrelated frontend.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY_WINDOWS_INSTALLER_URL: ${{ vars.APPLY_WINDOWS_INSTALLER_URL }}
+          APPLY_WINDOWS_INSTALLER_RUN_ID: ${{ vars.APPLY_WINDOWS_INSTALLER_RUN_ID }}
+          APPLY_WINDOWS_INSTALLER_RUN_ATTEMPT: ${{ vars.APPLY_WINDOWS_INSTALLER_RUN_ATTEMPT }}
+          APPLY_WINDOWS_INSTALLER_PUBLISHER: ${{ vars.APPLY_WINDOWS_INSTALLER_PUBLISHER }}
+          APPLY_WINDOWS_INSTALLER_SIGNER_THUMBPRINT: ${{ vars.APPLY_WINDOWS_INSTALLER_SIGNER_THUMBPRINT }}
+        run: node scripts/verify-companion-release.mjs
+
   build-and-deploy:
-    needs: [pipeline-sql, pipeline-worker-sql]
-    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [pipeline-sql, pipeline-worker-sql, companion-release]
+    # A missing/failed optional installer must not skip publication or weaken either SQL gate.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.pipeline-sql.result == 'success' && needs.pipeline-worker-sql.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -128,9 +156,17 @@ jobs:
       - run: npm run typecheck
       # build BEFORE test so the offline-readiness suite (service-worker precache
       # vs built assets) runs against the real dist/ artifact
-      - run: npm run build
+      - name: Build frontend with the verified installer or manual setup
         env:
-          VITE_APPLY_WINDOWS_INSTALLER_URL: ${{ vars.APPLY_WINDOWS_INSTALLER_URL }}
+          COMPANION_GATE_RESULT: ${{ needs.companion-release.outputs.manifest }}
+        run: |
+          umask 077
+          set -o noclobber
+          handoff="$RUNNER_TEMP/companion-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          printf '%s' "$COMPANION_GATE_RESULT" > "$handoff"
+          unset COMPANION_GATE_RESULT
+          trap 'rm -f -- "$handoff"' EXIT
+          npm run build
       # the unit/integration suite is a HARD gate — a failure stops the deploy.
       # (This was previously `npm test || echo …`, i.e. non-blocking, so real
       # regressions could ship green-looking; the suite is green now and CI keeps

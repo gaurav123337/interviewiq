@@ -19,7 +19,8 @@ vi.mock("../services/jobs", () => ({
   },
 }));
 
-vi.mock("../services/importJob", () => ({
+vi.mock("../services/importJob", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../services/importJob")>(),
   sourceLabel: vi.fn().mockReturnValue("LinkedIn"),
   trustOf: vi.fn().mockReturnValue({ icon: "🔗", label: "LinkedIn", title: "Trusted" }),
 }));
