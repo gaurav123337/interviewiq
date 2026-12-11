@@ -1,4 +1,4 @@
-name: Build Windows Companion
+name: Build Windows Companion (development only, unsigned)
 
 on:
   workflow_dispatch:
@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   build:
+    name: Development only — unsigned Windows companion
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -20,30 +21,24 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run test:apply:companion
+      - run: node --test tests/apply-worker/windows-release.test.mjs
+      - run: ./tests/apply-worker/windows-release-policy.ps1
       - name: Install pinned Inno Setup compiler
-        shell: pwsh
-        run: |
-          $file = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
-          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $file
-          $expected = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
-          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Inno Setup compiler digest mismatch' }
-          $result = Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
-          if ($result.ExitCode -ne 0) { throw 'Inno Setup compiler install failed' }
-          "INTERVIEWIQ_ISCC=$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" >> $env:GITHUB_ENV
+        run: ./packaging/windows/install-compiler.ps1
       - run: npm run build:apply:windows
-      - name: Test the actual installer without running setup against production
+        env:
+          INTERVIEWIQ_DEV_OUTPUT: ${{ runner.temp }}/iq-development
+      - name: Development smoke only (no live enrollment)
         shell: pwsh
         run: |
-          $installer = Get-ChildItem .virtual-tester -Recurse -Filter InterviewIQ-Companion-Windows-x64.exe | Select-Object -First 1
-          if (!$installer) { throw 'Installer not found' }
+          $installer = Join-Path $env:RUNNER_TEMP 'iq-development/InterviewIQ-Companion-Windows-x64.exe'
           $target = Join-Path $env:RUNNER_TEMP 'Installed InterviewIQ Companion'
-          $result = Start-Process $installer.FullName "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`" /TASKS=" -Wait -PassThru
+          $result = Start-Process $installer "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`" /TASKS=" -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw 'Companion install failed' }
           $result = Start-Process (Join-Path $target 'InterviewIQCompanion.exe') '--check-package' -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw 'Installed companion smoke check failed' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: interviewiq-companion-windows-x64-unsigned
-          path: .virtual-tester/windows-companion-*/InterviewIQ-Companion-Windows-x64.exe
-          include-hidden-files: true
+          path: ${{ runner.temp }}/iq-development/InterviewIQ-Companion-Windows-x64.exe
           if-no-files-found: error

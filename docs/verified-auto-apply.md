@@ -12,7 +12,15 @@ In **Jobs → Your personal agent**, select **Set up on Windows** and open the i
 
 The companion stores the device token in Windows Credential Manager. Installing or pairing a device does not authorize a job application. Use **Start → InterviewIQ Companion** for later starts, or opt in to starting it at Windows sign-in during installation. The notification-area icon lets you stop it without revoking the pairing. For a revoked binding, stop the previous worker and open **InterviewIQ Companion (Repair)**; the approved replacement starts with fresh portal sessions.
 
-**Release:** The **Build Windows Companion** workflow builds and smoke-tests an unsigned Windows x64 test installer. Before public distribution, confirm the installer compiler and bundled runtime/browser redistribution terms, sign the build, and publish `InterviewIQ-Companion-Windows-x64.exe` under a versioned `apply-companion-vX.Y.Z` GitHub release. Roll out the `apply_companion_setup` migration and `apply-agent` Edge Function before setting the Actions variable `APPLY_WINDOWS_INSTALLER_URL` and releasing the SPA. The web app hides the installer button until a matching release URL is configured.
+**Release:** The development workflow produces an unsigned test installer, not a public download. The signed release workflow verifies the launcher, installer and uninstaller, tests the same installer on clean Windows 10 and 11 machines, and publishes release evidence. Jobs offers a download only when the frontend build verifies that evidence, the approved publisher and the immutable release asset. A URL alone does not enable the button. See the [Windows companion release runbook](windows-companion-release.md) for configuration and release-owner prerequisites.
+
+## Greenhouse EU: exact review, never automatic submission
+
+In **Jobs → Application setup → Review one exact posting**, paste a public `job-boards.eu.greenhouse.io` posting or its `my.greenhouse.io/jobs/<board>/<id>` recommendation link. The dashboard link supplies only the board and posting ID. InterviewIQ reads the public Greenhouse API, preserves the provider’s verified regional URL and publication date, and shows the match or the reason it needs review. **Add job from a link** can prefill the same exact-review form without fetching or queueing the job.
+
+Only a separate, eligible **Review only** approval creates a task. Use **View exact job** to open the original yourself. **Open exact job on local agent** is a separate link handoff for a current exact review task on a compatible, online paired Windows computer. Neither opening path fills a form, submits an application, or records confirmation. US site grants do not unlock EU submission; an older companion can still be used with the ordinary browser-link fallback.
+
+**EU rollout order:** Apply `20261210090000_greenhouse_eu_manual_review.sql` after the P2 schema. If it reports conflicting existing feed identities, reconcile those rows before retrying rather than overwriting them. Deploy the matching `import-job` and `jobs-fetch` functions, then the web build. Preview and browser-link review do not require a new installer. The optional PC handoff requires an updated, capable installed companion; a web deployment does not update existing installations or authorize an application.
 
 ## Manual fallback and application preferences
 

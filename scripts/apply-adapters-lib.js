@@ -4,6 +4,13 @@
  * Observed selectors/receipts are worker evidence, never arbitrary JS or CSS. */
 import { ATS_PACKS, SITE_RULES } from './apply-engine-lib.js';
 const limits = { url: 2048, receipt: 2000 };
+const euPostingHost = 'job-boards.eu.greenhouse.io';
+const euPostingPrefix = `https://${euPostingHost}/`;
+// A claimed handoff needs the stored canonical URL, not a URL that becomes valid after normalization.
+export function euGreenhousePostingId(url) {
+  if (typeof url !== 'string' || url.length > limits.url || !url.startsWith(euPostingPrefix)) return null;
+  return /^[a-z0-9_-]{1,100}\/jobs\/([1-9][0-9]{0,14})$/.exec(url.slice(euPostingPrefix.length))?.[1] ?? null;
+}
 const formFields = ['form input:not([type=hidden]):not([disabled])', 'form textarea', 'form select'];
 const definitions = Object.freeze({
   greenhouse: { hosts: ['boards.greenhouse.io', 'job-boards.greenhouse.io'], public: true, auto: true, fields: ['#first_name', '#last_name', '#email', '#resume'], submit: '#submit_app', receipt: '#application_confirmation' },
@@ -62,6 +69,7 @@ export function clampPortalPolicy(adapter, overrides = {}) {
 export function adapterForJob(job, { overrides = {}, domainEvidence, now = Date.now() } = {}) {
   const input = typeof job === 'string' ? job : job?.jobUrl, parsed = urlSyntax(input);
   if (!parsed.ok) return empty(input, parsed.reason);
+  if (parsed.hostname === euPostingHost) return empty(input, 'Greenhouse EU has no application adapter; manual navigation only');
   const u = new URL(parsed.url), entry = Object.entries(definitions).find(([, d]) => hostAllowed(u.hostname, d.hosts));
   if (!entry) {
     const e = domainEvidence, d = definitions[e?.adapter];

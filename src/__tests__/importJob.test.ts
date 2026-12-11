@@ -7,7 +7,7 @@ import { STORAGE_KEYS, storageRemove } from "../services/storage";
 import { addImportedJob, EMPTY_FILTERS, filterJobs } from "../services/jobs";
 import { markAppliedVia, setStatus } from "../services/applyTrack";
 import {
-  extractFromJsonLd, importFromUrl, normalizeImportedJob, platformFromUrl, robotsAllows, sourceLabel, sourcePriority, splitJobUrls, stableHash, stripHtml
+  extractFromJsonLd, importFromUrl, importFromUrlWithFallback, normalizeImportedJob, platformFromUrl, postingCapabilityLabel, robotsAllows, sourceLabel, sourcePriority, splitJobUrls, stableHash, stripHtml
 } from "../services/importJob";
 
 afterEach(() => {
@@ -30,6 +30,24 @@ const job = (over: Partial<JobPosting> = {}): JobPosting => ({
   companySize: null,
   postedAt: null,
   ...over
+});
+
+describe("exact-only Greenhouse routes", () => {
+  it("never crawls a recommendation or an EU job through the generic fallback", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls++; return new Response("should not be requested"); };
+    for (const url of ["https://my.greenhouse.io/jobs/valtech/5036466101?from_recommendation=true", "https://job-boards.eu.greenhouse.io/valtech/jobs/5036466101", "https://my.greenhouse.io/dashboard"]) {
+      expect(await importFromUrl(url, fetcher)).toMatchObject({ ok: false, reason: "blocked" });
+      expect(await importFromUrlWithFallback(url, { fetcher })).toMatchObject({ ok: false, reason: "blocked" });
+    }
+    expect(calls).toBe(0);
+  });
+  it("labels a validated region, not a source string, as eligible for exact preview", () => {
+    expect(postingCapabilityLabel("greenhouse", "https://job-boards.eu.greenhouse.io/valtech/jobs/5036466101")).toContain("Manual review only");
+    expect(postingCapabilityLabel("greenhouse", "https://boards.greenhouse.io/example/jobs/42")).toContain("separate permission");
+    expect(postingCapabilityLabel("rss", "https://boards.greenhouse.io/example/jobs/42")).toContain("No exact approval");
+    expect(postingCapabilityLabel("imported:naukri", "https://www.naukri.com/job/abc")).toContain("Manual review on original site");
+  });
 });
 
 describe("platformFromUrl", () => {

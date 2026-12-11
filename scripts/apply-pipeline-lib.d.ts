@@ -59,7 +59,7 @@ export interface VerifiedJobMatch {
 }
 export type VerifiedDecisionStatus = 'manual_actionable' | 'waiting_match_answer' | 'eligible_review' | 'eligible_auto';
 export interface VerifiedRequirement { anyOf: string[]; core: boolean; evidence: string }
-export interface MatchFeedback { id: string; jobUrl: string; similarityKey: string; scope: 'exact' | 'similar'; verdict: 'apply' | 'skip'; profileRevision: number; settingsRevision: number; confirmedAt: string; revokedAt: string | null; source: string }
+export interface MatchFeedback { id: string; jobUrl: string; similarityKey: string; portal: string; scope: 'exact' | 'similar'; verdict: 'apply' | 'skip'; profileRevision: number; settingsRevision: number; confirmedAt: string; revokedAt: string | null; source: string }
 export interface AutonomyGrant { id: string; similarityKey: string; portal: string; profileRevision: number; settingsRevision: number; grantedAt: string; expiresAt: string; revokedAt: string | null; source: string }
 export interface MatchLearning { feedback: MatchFeedback[]; grants: AutonomyGrant[] }
 export interface VerifiedJobDecision extends VerifiedJobMatch { status: VerifiedDecisionStatus; codes: string[]; missingCore: string[]; requirements: VerifiedRequirement[]; similarityKey: string; portal: string; grantId?: string; question?: { kind: 'skill_gap'; skills: string[]; text: string } }

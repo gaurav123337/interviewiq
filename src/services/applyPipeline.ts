@@ -4,13 +4,14 @@ import { getCloudState, getSupabaseClient, subscribeCloud } from "./cloud";
 import { extractContacts } from "./autoApply";
 import { importExactPosting } from "./importJob";
 import { isStoredSubmissionReceipt } from "../../scripts/apply-adapters-lib.js";
+import { parseGreenhousePostingUrl } from "../../supabase/functions/_shared/greenhousePostingUrl";
 
 export interface ExactPostingPreview {
   id: string; version: number; bindingId: string; job: PipelineJob;
   state: "shortlist" | "needs_review" | "rejected"; score: number | null; reason: string | null;
   matched: string[][]; missing: string[][];
   profileRevision: number | null; settingsRevision: number | null; answersRevision: number | null;
-  autoAllowed: boolean; needsExactSwitch: boolean;
+  autoAllowed: boolean; needsExactSwitch: boolean; reviewPolicy: "scoped" | "manual_only";
 }
 
 export type ShortlistState = ExactPostingPreview["state"];
@@ -331,6 +332,16 @@ export function agentReadiness(agent: PipelineAgent, now = Date.now()): { online
   const capable = ["leased-tasks", "verified-answer-bank", "job-bound-receipts"].every(capability => agent.capabilities.includes(capability));
   return { online, ready: online && capable && agent.status === "ready", label: !online ? "Offline · waiting for local worker" : !capable ? "Online · pipeline capability missing" : agent.status === "paused" ? "Online · paused" : "Online · ready" };
 }
+export function canOpenEuReview(task: PipelineTask, run: PipelineRun | undefined, agent: PipelineAgent | undefined, profileRevision: number | undefined, settingsRevision: number, answersRevision: number | undefined): boolean {
+  const target = parseGreenhousePostingUrl(task.job.jobUrl);
+  return target?.region === "eu" && target.url === task.job.jobUrl && task.job.source === "greenhouse" && target.externalId === task.job.externalId
+    && run?.id === task.runId && run.scope === "exact" && run.mode === "review" && (run.status === "queued" || run.status === "running")
+    && run.profileRevision === task.profileRevision && run.settingsRevision === task.settingsRevision && run.answersRevision === task.answersRevision
+    && task.status === "waiting_review" && task.reason === "Manual review only; nothing was submitted."
+    && task.profileRevision === profileRevision && task.settingsRevision === settingsRevision && task.answersRevision === answersRevision
+    && !!agent?.exactOnly && agent.bindingId === task.bindingId && run.bindingId === agent.bindingId && agentReadiness(agent).ready
+    && agent.capabilities.includes("greenhouse-eu-manual-open");
+}
 export function needsHumanQuestion(question: PipelineQuestion): boolean {
   return question.controlType === "checkbox" || /manualAttestation|demographic|invalidQuestion/i.test(question.meaning)
     || /\b(?:consent|agree|certify|attest|acknowledge|terms|privacy|background check|data processing|signature|gender|race|ethnicity|disability|veteran|religion|caste)\b/i.test(question.questionText);
@@ -458,21 +469,33 @@ export function createPipelineClient(userId: string) {
     if (row.id !== postingId || row.bindingId !== selected) return fail("The posting or computer changed. Preview it again before approval.");
     const groups = (value: unknown) => Array.isArray(value) && value.length <= 200 ? value.map(group => strings(group, 100)) : fail();
     const revision = (value: unknown) => value === null ? null : integer(value, 1);
+    const job = jobRow(row.job), posting = parseGreenhousePostingUrl(job.jobUrl);
+    if (!posting || posting.url !== job.jobUrl) return fail("A verified canonical Greenhouse posting is required. Preview it again.");
+    const autoAllowed = bool(row.autoAllowed);
+    if (posting.region === "eu" && (row.reviewPolicy !== "manual_only" || autoAllowed || job.source !== "greenhouse" || job.externalId !== posting.externalId)) {
+      return fail("Greenhouse EU review-only verification is unavailable. Open the original posting manually; nothing was queued.");
+    }
+    const reviewPolicy = row.reviewPolicy === undefined ? "scoped" : oneOf(row.reviewPolicy, ["scoped", "manual_only"] as const);
+    if (reviewPolicy === "manual_only" && autoAllowed) return fail();
     return {
-      id: postingId, bindingId: selected, version: integer(row.version, 1), job: jobRow(row.job),
+      id: postingId, bindingId: selected, version: integer(row.version, 1), job,
       state: oneOf(row.state, ["shortlist", "needs_review", "rejected"] as const),
       score: row.score === null ? null : integer(row.score, 0, 100), reason: row.reason === null ? null : text(row.reason, 200),
       matched: groups(row.matched), missing: groups(row.missing), profileRevision: revision(row.profileRevision),
-      settingsRevision: revision(row.settingsRevision), answersRevision: revision(row.answersRevision),
-      autoAllowed: bool(row.autoAllowed), needsExactSwitch: bool(row.needsExactSwitch)
+      settingsRevision: revision(row.settingsRevision), answersRevision: row.answersRevision === null ? null : integer(row.answersRevision),
+      autoAllowed, reviewPolicy, needsExactSwitch: bool(row.needsExactSwitch)
     };
   }
   async function importExactJob(url: string, bindingId: string) {
+    const target = parseGreenhousePostingUrl(text(url.trim(), 2048, 1), true);
+    if (!target) return fail("Use a direct public Greenhouse posting or a Greenhouse recommendation link to one job.");
     const { client, token } = await authorized();
     try {
-      const posting = await importExactPosting(client, text(url.trim(), 2048, 1), token, controller.signal);
+      const posting = await importExactPosting(client, url.trim(), token, controller.signal);
       check();
       const result = await previewExactPosting(posting.id, bindingId);
+      const actual = parseGreenhousePostingUrl(result.job.jobUrl);
+      if (!actual || actual.board !== target.board || actual.externalId !== target.externalId || (target.region !== null && actual.region !== target.region)) return fail("The preview does not match the selected posting. Nothing was queued.");
       if (result.version !== posting.version) return fail("This posting changed elsewhere. Import and review it again.");
       return result;
     } catch (error) {
@@ -484,10 +507,12 @@ export function createPipelineClient(userId: string) {
     if ((await action("exact.switch", { bindingId: id(bindingId), confirm: true })).exactOnly !== true) return fail();
   }
   async function queueExactPosting(post: ExactPostingPreview, mode: "review" | "auto", approvalId: string) {
-    if (post.state !== "shortlist" || post.needsExactSwitch || mode === "auto" && !post.autoAllowed) return fail("That posting is not eligible for the chosen mode. Preview it again.");
+    const target = parseGreenhousePostingUrl(post.job.jobUrl);
+    if (!target || target.url !== post.job.jobUrl || (target.region === "eu" && post.reviewPolicy !== "manual_only") || post.state !== "shortlist" || post.needsExactSwitch
+      || (mode === "auto" && (target.region !== "us" || post.reviewPolicy === "manual_only" || !post.autoAllowed))) return fail("That posting is not eligible for the chosen mode. Preview it again.");
     const result = await action("exact.queue", {
       postingId: id(post.id), version: integer(post.version, 1), bindingId: id(post.bindingId), mode: oneOf(mode, ["review", "auto"] as const),
-      profileRevision: integer(post.profileRevision, 1), settingsRevision: integer(post.settingsRevision, 1), answersRevision: integer(post.answersRevision, 1),
+      profileRevision: integer(post.profileRevision, 1), settingsRevision: integer(post.settingsRevision, 1), answersRevision: integer(post.answersRevision),
       approvalId: id(approvalId), confirm: true
     });
     const run = runRow(result.run, userId);

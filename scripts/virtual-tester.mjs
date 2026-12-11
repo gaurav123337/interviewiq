@@ -43,6 +43,8 @@ if (command === "check") {
   run("scripts/virtual-tester-live-lib.test.mjs", []);
   run("scripts/verify-frontends-lib.test.mjs", []);
   run("scripts/verify-frontends-workflow.test.mjs", []);
+  run("scripts/verify-companion-release.test.mjs", []);
+  run("tests/apply-worker/windows-release.test.mjs", []);
 } else if (command === "report") {
   run("node_modules/@playwright/test/cli.js", ["show-report", "playwright-report", ...extra]);
 } else if (command === "selftest") {

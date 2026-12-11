@@ -173,14 +173,14 @@ interface EnrichConfig {
   cap?: number;
 }
 
-async function fetchGreenhouse(board: string): Promise<{ company: string; jobs: unknown[] }> {
-  const { company, jobs: listings } = await fetchGreenhouseListings(board);
+async function fetchGreenhouse(board: string) {
+  const { company, jobs: listings, canRegisterApplyBoard } = await fetchGreenhouseListings(board);
   const jobs = listings.map(j => {
     const loc = typeof j.location?.name === "string" ? j.location.name : "";
     const content = typeof j.content === "string" ? j.content : "";
     const desc = `${j.title}\n${loc}\n${content.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 6000)}`;
     return {
-      externalId: String(j.id),
+      externalId: j.externalId,
       title: j.title,
       company,
       location: loc,
@@ -195,7 +195,7 @@ async function fetchGreenhouse(board: string): Promise<{ company: string; jobs: 
       companySize: extractCompanySize(desc)
     };
   });
-  return { company, jobs };
+  return { company, jobs, canRegisterApplyBoard };
 }
 
 async function fetchAshby(board: string): Promise<{ company: string; jobs: unknown[] }> {
@@ -483,7 +483,7 @@ async function refreshAll(supabase: SupabaseClient, sources: { provider: string;
             auto-activation), keyed by fetch success so a board that 404s never
             enters the registry */
         const board = applyBoardIdentity(src.provider, src.board, (fetched as { company?: string | null }).company ?? null);
-        if (board) await registerApplyBoard(supabase, board);
+        if (board && (src.provider !== "greenhouse" || ("canRegisterApplyBoard" in fetched && fetched.canRegisterApplyBoard === true))) await registerApplyBoard(supabase, board);
         return { rows, addedHere };
       });
       added += addedHere;

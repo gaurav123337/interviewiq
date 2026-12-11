@@ -7,6 +7,7 @@ import { SEED_JOBS } from "../../data/seedJobs";
 import { getSupabaseClient } from "../cloud";
 import { STORAGE_KEYS, storageGet, storageSet } from "../storage";
 import { sourceLabel } from "../importJob";
+import { needsGreenhouseExactReview, parseGreenhousePostingUrl } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 import { salaryInCurrency } from "../currency";
 import { fmtAmount } from "../salaryBench";
 
@@ -149,8 +150,21 @@ export async function loadJobsFromCloud(): Promise<JobPosting[]> {
       .limit(JOBS_PER_SOURCE)
   ));
   /* true round-robin: interleave one job from each source per pass */
-  const queues = results.map(({ data, error }) => (error || !data ? [] : data as unknown as DbJobRow[]));
-  const picked: DbJobRow[] = [];
+  const queues = results.map(({ data, error }) => {
+    if (error || !data) return [];
+    const rows = data as unknown as DbJobRow[], storedIds = new Set(rows.map(r => r.external_id));
+    return rows.flatMap(row => {
+      if (!needsGreenhouseExactReview(row.url)) return [toJobPosting(row)];
+      const target = parseGreenhousePostingUrl(row.url);
+      if (row.source !== "greenhouse" || target?.region !== "eu") return [];
+      const key = `eu:${target.board}:${target.externalId}`;
+      // During rollout an old numeric cache row can coexist with the regional
+      // row. Prefer the latter even when the provider's publish date is unchanged.
+      if (row.external_id !== key && (row.external_id !== target.externalId || storedIds.has(key))) return [];
+      return [{ ...toJobPosting(row), id: `greenhouse:${key}`, externalId: target.externalId, url: target.url }];
+    });
+  });
+  const picked: JobPosting[] = [];
   let pass = 0;
   let took = true;
   while (took && picked.length < JOBS_CAP) {
@@ -161,7 +175,7 @@ export async function loadJobsFromCloud(): Promise<JobPosting[]> {
     }
     pass++;
   }
-  const jobs = picked.slice(0, JOBS_CAP).map(toJobPosting);
+  const jobs = picked;
   /* preserve only user-imported jobs across a refresh; read the RAW store so a
      seed fallback is dropped (never persisted) rather than merged in. */
   const imported = readStoredJobs().filter(isImported);
@@ -295,6 +309,8 @@ export function salaryLabel(j: JobPosting, displayCurrency?: string | null): str
 
 /** Normalized dedupe key — title + company, case/punctuation folded. */
 function dedupeKey(j: JobPosting): string {
+  const exact = j.source === "greenhouse" ? parseGreenhousePostingUrl(j.url) : null;
+  if (exact?.region === "eu") return `greenhouse:eu:${exact.board}:${exact.externalId}`;
   const t = j.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const c = j.company.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   return `${t}|${c}`;

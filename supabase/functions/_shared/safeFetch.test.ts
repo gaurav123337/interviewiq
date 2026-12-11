@@ -10,6 +10,7 @@ import {
   checkUrl, isBlockedHost, isIpv4Literal, isPrivateIpv4, isPrivateIpv6,
   normalizeHost, parseIpv4, safeFetch, SafeFetchError
 } from "./safeFetch.ts";
+import { isGenericJobPageDestination } from "./greenhousePostingUrl.ts";
 import { corsHeadersFor, originAllowed } from "./cors.ts";
 import { makeLimiter } from "./ratelimit.ts";
 import { cleanText, guardLink, looksInjected, textWithinLimits } from "./resourceGuard.ts";
@@ -110,6 +111,17 @@ Deno.test("an allowlisted fetch refuses an off-list redirect before any second D
     return kind === "A" ? ["8.8.8.8"] : [];
   });
   assertEquals([...resolved], ["boards-api.greenhouse.io"]);
+});
+
+Deno.test("generic imports do not follow an employer URL into a Greenhouse dashboard or EU page", async () => {
+  for (const host of ["my.greenhouse.io", "job-boards.eu.greenhouse.io"]) {
+    const sent: string[] = [];
+    await withFakeNetwork(async () => {
+      await assertRejects(() => safeFetch("https://careers.employer.com/job/42", { allowDestination: isGenericJobPageDestination }), SafeFetchError, "destination not allowed");
+    }, async url => { sent.push(String(url)); return new Response(null, { status: 302, headers: { Location: `https://${host}/jobs/example/42` } }); },
+    async (_host, kind) => kind === "A" ? ["8.8.8.8"] : []);
+    assertEquals(sent, ["https://careers.employer.com/job/42"]);
+  }
 });
 
 Deno.test("an allowlisted host must not resolve to any reserved address", async () => {

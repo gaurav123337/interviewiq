@@ -32,6 +32,16 @@ describe('path-qualified known portal identities and final policies', () => {
     expect(adapterForJob('https://careers.unknown.example/job/123', { overrides: { autoSubmit: true } }).autoSubmit).toBe(false);
     expect(adapterForJob(lever, { overrides: { autoSubmit: true } }).autoSubmit).toBe(false);
   });
+  it('never promotes Greenhouse EU into an application adapter, even with custom-domain evidence', () => {
+    const eu = 'https://job-boards.eu.greenhouse.io/acme/jobs/12345';
+    const evidence = { domain: 'job-boards.eu.greenhouse.io', adapter: 'greenhouse' as const, verifiedAt: BEFORE,
+      formActionUrl: gh, requiredFields: ['#first_name', '#email'], jobIdentity: adapterForJob(gh).jobIdentity!, source: 'observed' as const };
+    expect(adapterForJob(eu, { domainEvidence: evidence, now: NOW, overrides: { autoSubmit: true } })).toMatchObject({
+      supported: false, autoSubmit: false, mode: 'unsupported', fieldSelectors: [], submitSelector: null, receiptSelector: null,
+    });
+    expect(validatePublicJobUrl(eu).ok).toBe(false);
+    expect(validateAdapterRedirect(gh, eu).ok).toBe(false);
+  });
   it('unknown custom domain needs observed current job-bound known ATS evidence and stays review-only', () => {
     const base = adapterForJob(gh), evidence = { domain: 'careers.acme.example', adapter: 'greenhouse' as const, verifiedAt: BEFORE, formActionUrl: gh, requiredFields: ['#first_name', '#email'], jobIdentity: base.jobIdentity!, source: 'observed' as const };
     const a = adapterForJob('https://careers.acme.example/jobs/12345', { domainEvidence: evidence, now: NOW, overrides: { autoSubmit: true } });

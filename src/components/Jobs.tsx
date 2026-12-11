@@ -32,6 +32,7 @@ import { VerifiedJobShortlistCard } from "./jobs/VerifiedJobShortlistCard";
 
 import { ReportModal } from "./jobs/ReportModal";
 import { ImportModal } from "./jobs/ImportModal";
+import { needsGreenhouseExactReview, parseGreenhousePostingUrl } from "../../supabase/functions/_shared/greenhousePostingUrl";
 import { ApplyQueueModal } from "./jobs/ApplyQueueModal";
 import { RoundModal } from "./jobs/RoundModal";
 import { DraftModal } from "./jobs/DraftModal";
@@ -125,6 +126,10 @@ export function Jobs() {
   const [autoApplyEntitled, setAutoApplyEntitled] = useState<boolean>(() => !!getCloudState().user && serverAutoApply());
   const [isAdmin, setIsAdmin] = useState<boolean>(() => getAdminState().isAdmin);
   const canUsePipeline = !!accountId && (autoApplyEntitled || isAdmin && getAdminState().isAdmin);
+  function selectExactPosting(url: string) {
+    if (!canUsePipeline || getCloudState().user?.id !== accountId) return;
+    setPostingSelection(previous => ({ accountKey, requestId: (previous?.requestId ?? 0) + 1, url }));
+  }
   useEffect(() => subscribeEntitlement(() => setAutoApplyEntitled(!!getCloudState().user && serverAutoApply())), []);
   useEffect(() => subscribeAdmin(s => setIsAdmin(s.isAdmin)), []);
   useEffect(() => {
@@ -377,6 +382,13 @@ export function Jobs() {
 
   /* --- apply hand-off: open the platform's own page, track locally ----- */
   const applyOnPlatform = (j: JobPosting) => {
+    if (needsGreenhouseExactReview(j.url)) {
+      const posting = parseGreenhousePostingUrl(j.url);
+      if (posting) { window.open(posting.url, "_blank", "noopener,noreferrer"); toast("Opened for manual review. Nothing was marked applied."); }
+      else if (canUsePipeline) selectExactPosting(j.url);
+      else toast("Sign in to preview this exact posting.");
+      return;
+    }
     const via = sourceLabel(j.source);
     window.open(j.url || "#", "_blank", "noopener");
     markAppliedVia(j.id, via);
@@ -466,10 +478,7 @@ export function Jobs() {
       />
 
       {accountId && <VerifiedJobShortlistCard key={accountKey} userId={accountId} canDiscover={canUsePipeline} matchRevision={matchRevision}
-        onReview={url => {
-          if (getCloudState().user?.id !== accountId) return;
-          setPostingSelection(previous => ({ accountKey, requestId: (previous?.requestId ?? 0) + 1, url }));
-        }} />}
+        onReview={selectExactPosting} />}
       <ApplyPipelinePanel canRun={canUsePipeline} postingSelection={postingSelection?.accountKey === accountKey ? postingSelection : undefined}
         onMatchingChanged={() => setMatchRevision(value => value + 1)} />
 
@@ -630,7 +639,8 @@ export function Jobs() {
       {kitJob && profile && <ResumeKitModal job={kitJob} profile={profile} match={matchOf.get(kitJob.id) ?? null} originalResumeText={resume?.text} onAddSkill={addSkillToProfile} onClose={() => setKitJob(null)} />}
       {reportOpen && <ReportModal onClose={() => setReportOpen(false)} />}
       {importOpen && (
-        <ImportModal
+        <ImportModal key={accountKey}
+          onReviewExact={canUsePipeline ? selectExactPosting : undefined}
           onClose={() => setImportOpen(false)}
           onImported={setJobs}
           onApplyQueue={setApplyQueue}

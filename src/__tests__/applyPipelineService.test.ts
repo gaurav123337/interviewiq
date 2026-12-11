@@ -74,6 +74,18 @@ describe("pipeline request account fencing", () => {
     state.rpc.mockImplementation(() => builder(Promise.resolve({ data: { runs: [{ id: USER_A, binding_id: USER_A, mode: "review", status: "done" }] }, error: null })));
     await expect(api.listRuns()).rejects.toThrow(/invalid response/); api.dispose();
   });
+  it("requires a server-confirmed review-only EU preview and refuses auto even if a caller changes the preview", async () => {
+    const api = createPipelineClient(USER_A);
+    const job = { jobUrl: "https://job-boards.eu.greenhouse.io/valtech/jobs/5036466101", title: "Frontend Developer", company: "Valtech", description: "", skills: [], location: "Bengaluru", source: "greenhouse", externalId: "5036466101" };
+    const raw = { id: USER_A, bindingId: USER_B, version: 1, job, state: "shortlist", score: 100, reason: null, matched: [], missing: [], profileRevision: 1, settingsRevision: 1, answersRevision: 0, autoAllowed: false, needsExactSwitch: false };
+    respond(raw); await expect(api.previewExactPosting(USER_A, USER_B)).rejects.toThrow(/review.only/i);
+    respond({ ...raw, reviewPolicy: "manual_only", autoAllowed: true }); await expect(api.previewExactPosting(USER_A, USER_B)).rejects.toThrow(/review.only/i);
+    respond({ ...raw, reviewPolicy: "manual_only" }); const preview = await api.previewExactPosting(USER_A, USER_B);
+    expect(preview.reviewPolicy).toBe("manual_only");
+    state.rpc.mockClear();
+    await expect(api.queueExactPosting({ ...preview, autoAllowed: true, reviewPolicy: "scoped" }, "auto", USER_A)).rejects.toThrow();
+    expect(state.rpc).not.toHaveBeenCalled(); api.dispose();
+  });
   it("normalizes bounded min/max salary and drops lease and secret metadata", async () => {
     const raw = { id: USER_A, run_id: USER_A, target_binding_id: USER_A, status: "queued", profile_revision: 1, settings_revision: 1, answers_revision: 0, score: 100, reason: null,
       lease_nonce: "sensitive-nonce", binding_token: "sensitive-token", job: { jobUrl: "https://careers.example.com/job/test", title: "Engineer", company: "Example", description: "", skills: ["typescript"], location: "Remote", salary: { min: 100000, max: 150000, currency: "USD", period: "year" } } };

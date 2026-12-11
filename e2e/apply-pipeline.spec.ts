@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { startApplyAgentServer } from "../scripts/apply-agent-server.js";
+import { FIXTURE_ORIGIN } from "../scripts/virtual-tester-lib.js";
 
 /* Strict synthetic UI contract coverage only. No real employer, agent, login,
    Supabase migration, RLS proof or live application is involved. */
@@ -20,10 +21,14 @@ function seedAgent(backend: FixtureBackend, userId = USER_A, label = "Alpha", on
   backend.pipelineAgents.push({ user_id: userId, binding_id, label: `Synthetic ${label} laptop`, engine_version: online ? "paired-worker/1.0.0" : null, capabilities: online ? ["leased-tasks", "verified-answer-bank", "job-bound-receipts", "human-signin", "session-check"] : [], status: online ? "ready" : null, profile_metadata: {}, heartbeat_at: online ? now : null, revoked_at: null, last_used_at: null });
   return binding_id;
 }
-function seed(backend: FixtureBackend, userId = USER_A, label = "Alpha", online = true) {
-  const now = new Date().toISOString(), binding_id = seedAgent(backend, userId, label, online), runId = userId === USER_A ? RUN_A : RUN_B;
+function seedSetup(backend: FixtureBackend, userId = USER_A, label = "Alpha", online = true) {
+  const now = new Date().toISOString(), binding_id = seedAgent(backend, userId, label, online);
   backend.pipelineProfiles.set(userId, { revision: 1, answers_revision: 1, facts: { name: { value: `Synthetic ${label} User`, source: "user", confirmedAt: now }, email: { value: `${label.toLowerCase()}@example.invalid`, source: "user", confirmedAt: now }, skills: { value: ["typescript", "react"], source: "user", confirmedAt: now } }, resume_text: `Synthetic ${label} resume\nVerified TypeScript/React experience. User-approved fixture resume.`, resume_approved: true, confirmed_at: now, updated_at: now });
   backend.pipelineSettings.set(userId, { revision: 1, data: structuredClone(defaults), updated_at: now });
+  return binding_id;
+}
+function seed(backend: FixtureBackend, userId = USER_A, label = "Alpha", online = true) {
+  const now = new Date().toISOString(), binding_id = seedSetup(backend, userId, label, online), runId = userId === USER_A ? RUN_A : RUN_B;
   backend.pipelineRuns.push({ user_id: userId, id: runId, binding_id, mode: "review", status: "queued", profile_revision: 1, settings_revision: 1, answers_revision: 1, candidate_count: 2, task_count: 2, created_at: now, started_at: null, finished_at: null });
   for (const id of userId === USER_A ? [TASK_A, TASK_A2] : [TASK_B]) backend.pipelineTasks.push({ user_id: userId, id, run_id: runId, target_binding_id: binding_id, job: { jobUrl: `https://employer.example.com/job/${id}`, title: `Synthetic ${label} TypeScript role`, company: "Synthetic Company", description: "Synthetic fixture job", skills: ["typescript"], location: "Remote", country: "US", postedAt: now, portal: "employer.example.com" }, status: userId === USER_A ? "waiting_answer" : "queued", lease_version: 0, lease_until: null, profile_revision: 1, settings_revision: 1, answers_revision: 1, score: 100, reason: "no confirmed answer" });
 }
@@ -144,10 +149,18 @@ test("verified shortlist selects one posting and saves manual links without queu
   const shortlist = page.getByRole("region", { name: "Verified shortlist", exact: true });
   const ranked = shortlist.getByRole("region", { name: "Shortlist", exact: true });
   await expect(ranked.getByRole("heading", { name: /confirmed match/ })).toHaveText(["First confirmed match", "Second confirmed match"]);
+  const first = ranked.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "First confirmed match", exact: true }) });
+  const second = ranked.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Second confirmed match", exact: true }) });
+  await expect(first.getByLabel("Posting capabilities")).toContainText(/Exact preview.*Manual review.*Auto-submit requires separate permission/i);
+  await expect(second.getByLabel("Posting capabilities")).toContainText(/View original.*No exact approval or submission/i);
+  await expect(second.getByRole("button", { name: "Review this posting" })).toHaveCount(0);
   await expect(ranked.getByText("Matched: typescript").first()).toBeVisible();
   await expect(shortlist.getByText("Unknown date role", { exact: true })).toBeVisible();
   await expect(shortlist.getByText("Out-of-scope role", { exact: true })).toBeHidden();
   await shortlist.getByText("Rejected (1)", { exact: true }).click();
+  const rejected = shortlist.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Out-of-scope role", exact: true }) });
+  await expect(rejected.getByLabel("Posting capabilities")).toContainText(/View original.*Not eligible for approval/i);
+  await expect(rejected.getByRole("button", { name: "Review this posting" })).toHaveCount(0);
   await expect(shortlist.getByText("Out-of-scope role", { exact: true })).toBeVisible();
   await expect(shortlist.getByText("Healthy", { exact: true })).toBeVisible();
   await ranked.getByRole("button", { name: "Review this posting", exact: true }).click();
@@ -251,6 +264,213 @@ test("exact Greenhouse preview queues only after explicit approval @integration 
   expect(calls(backend, "run.request")).toHaveLength(0);
 });
 
+test.describe("Greenhouse EU manual review", () => {
+  const jobUrl = "https://job-boards.eu.greenhouse.io/valtech/jobs/5036466101";
+  const recommendation = "https://my.greenhouse.io/jobs/valtech/5036466101?from_recommendation=true";
+  const postingId = "50000000-0000-4000-8000-000000000003", version = 3;
+  const job = { jobUrl, externalId: "5036466101", source: "greenhouse", title: "Frontend Developer", company: "Valtech", description: "TypeScript required.", skills: ["typescript"], location: "Bengaluru", country: "IN", postedAt: new Date().toISOString() };
+  const match = { job, state: "shortlist", score: 100, matched: [["typescript"]], missing: [], reason: null };
+  const rpc = `${FIXTURE_ORIGIN}/rest/v1/rpc/my_apply_pipeline_action`;
+  const openName = "Open exact job on local agent";
+
+  function setup(backend: FixtureBackend) {
+    backend.persona = "addon"; seedSetup(backend);
+    backend.pipelineAgents[0].exact_only = true;
+    (backend.pipelineAgents[0].capabilities as string[]).push("verified-match-learning"); // A ready P2 worker, not an EU-capable worker.
+    backend.pipelineProfiles.get(USER_A)!.answers_revision = 4;
+    Object.assign(backend.pipelineSettings.get(USER_A)!.data, { roles: [job.title], locations: [job.location], countries: [job.country] });
+  }
+  function addApprovedReview(backend: FixtureBackend) {
+    const profile = backend.pipelineProfiles.get(USER_A)!, settings = backend.pipelineSettings.get(USER_A)!;
+    const revisions = { profile_revision: profile.revision, settings_revision: settings.revision, answers_revision: profile.answers_revision };
+    const run = { user_id: USER_A, id: RUN_A, binding_id: AGENT_A, scope: "exact", mode: "review", status: "queued", ...revisions,
+      candidate_count: 1, task_count: 1, created_at: new Date().toISOString(), started_at: null, finished_at: null };
+    backend.pipelineRuns.push(run);
+    backend.pipelineTasks.push({ user_id: USER_A, id: TASK_A, run_id: RUN_A, target_binding_id: AGENT_A, job, ...revisions, status: "waiting_review",
+      reason: "Manual review only; nothing was submitted.", score: 100, evidence: null, match_decision: { status: "eligible_review", eligible: true, score: 100,
+        reason: "Confirmed match", codes: [], missingCore: [], requirements: [{ anyOf: ["typescript"], core: true, evidence: "TypeScript required." }],
+        portal: "greenhouse:job-boards.eu.greenhouse.io/valtech", similarityKey: "synthetic-exact-valtech", jobUrl,
+        profileRevision: profile.revision, settingsRevision: settings.revision, answersRevision: profile.answers_revision } });
+    return run;
+  }
+  async function signedInSession(page: Page) {
+    const [login] = await Promise.all([page.waitForResponse(r => r.request().method() === "POST" && r.url().startsWith(`${FIXTURE_ORIGIN}/auth/v1/token?`)), signIn(page)]);
+    const { access_token } = await login.json();
+    expect(typeof access_token).toBe("string");
+    return `Bearer ${access_token}`;
+  }
+  function recordMutations(page: Page) {
+    const writes: { p_action: string; p_args: Record<string, unknown> }[] = [];
+    page.on("request", request => {
+      if (request.method() !== "POST" || request.url() !== rpc) return;
+      const body = request.postDataJSON();
+      if (!/\.(?:get|list)$/.test(body.p_action) && !["feed.shortlist", "exact.preview"].includes(body.p_action)) writes.push(body);
+    });
+    return writes;
+  }
+
+  async function fixtureImports(page: Page, bearer: string) {
+    const imports: unknown[] = [];
+    await page.route(`${FIXTURE_ORIGIN}/functions/v1/import-job`, async route => {
+      if (route.request().method() !== "POST" || await route.request().headerValue("authorization") !== bearer) return route.fallback();
+      const body = route.request().postDataJSON(); imports.push(body);
+      if (body.mode !== "exact-greenhouse" || ![jobUrl, recommendation].includes(body.url)) return route.fallback();
+      return route.fulfill({ json: { ok: true, posting: { id: postingId, version } } });
+    });
+    return imports;
+  }
+
+  test("Valtech shortlist and recommendation preview the same exact posting; only explicit approval queues it @integration @simulated", async ({ page, backend }) => {
+    setup(backend);
+    const writes = recordMutations(page), bearer = await signedInSession(page);
+    const imports = await fixtureImports(page, bearer), previews: unknown[] = [];
+    await page.route(rpc, async route => {
+      if (route.request().method() !== "POST" || await route.request().headerValue("authorization") !== bearer) return route.fallback();
+      const { p_action, p_args } = route.request().postDataJSON(), settingsRevision = backend.pipelineSettings.get(USER_A)!.revision;
+      if (p_action === "feed.shortlist") return route.fulfill({ json: { state: "ready", scanned: 1, hasMore: false, profileRevision: 1, settingsRevision, items: [{ id: "19", ...match }] } });
+      if (p_action === "exact.preview") {
+        previews.push(p_args);
+        return route.fulfill({ json: { ...match, id: postingId, version, bindingId: AGENT_A, profileRevision: 1, settingsRevision, answersRevision: 4,
+          reviewPolicy: "manual_only", autoAllowed: false, needsExactSwitch: false } });
+      }
+      if (p_action === "exact.queue" && p_args.mode === "review" && p_args.confirm === true) return route.fulfill({ json: { run: addApprovedReview(backend) } });
+      return route.fallback();
+    });
+    await page.goto("#/jobs");
+    const shortlist = page.getByRole("region", { name: "Verified shortlist", exact: true });
+    const row = shortlist.getByRole("listitem").filter({ has: page.getByRole("heading", { name: job.title, exact: true }) });
+    await expect(row.getByLabel("Posting capabilities")).toContainText(/Greenhouse EU.*Exact preview.*Manual review only.*No automatic submission/i);
+    const original = row.getByRole("link", { name: "View original posting", exact: true });
+    await expect(original).toBeVisible(); await expect(original).toHaveAttribute("href", jobUrl);
+    await row.getByRole("button", { name: "Review this posting", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Application pipeline", exact: true });
+    const agent = panel.getByLabel("Pipeline agent", { exact: true });
+    await expect(agent).toHaveValue(""); await agent.selectOption(AGENT_A);
+    const exact = panel.getByRole("region", { name: "Review one exact posting", exact: true });
+    const url = exact.getByLabel("Greenhouse posting URL"), queue = exact.getByRole("button", { name: "Queue this posting", exact: true });
+    await expect(url).toHaveValue(jobUrl);
+    await panel.getByRole("button", { name: "Edit preferences", exact: true }).click();
+    await panel.getByRole("radio", { name: "Auto-submit eligible matches", exact: true }).check();
+    await panel.getByRole("button", { name: "Save pipeline preferences", exact: true }).click();
+    await expect(panel.getByText(/Auto-submit eligible matches · Your permission/)).toBeVisible();
+    expect(backend.pipelineSettings.get(USER_A)).toMatchObject({ revision: 2, data: { enabled: true, autoSubmit: true } });
+
+    for (const [index, input] of [jobUrl, recommendation].entries()) {
+      if (input === recommendation) {
+        await page.getByRole("button", { name: /Add job from a link/i }).click();
+        await expect(page.getByRole("heading", { name: /Add jobs from platforms/i })).toBeVisible();
+        await page.getByPlaceholder(/Paste job links, one per line/).fill(input);
+        await page.getByRole("button", { name: "Review this exact posting", exact: true }).click();
+      }
+      await expect(url).toHaveValue(input);
+      expect(imports).toHaveLength(index); expect(previews).toHaveLength(index); // Selection/paste must only pre-fill the controls.
+      await exact.getByRole("button", { name: "Preview posting", exact: true }).click();
+      await expect(exact.getByRole("link", { name: job.title, exact: true })).toHaveAttribute("href", jobUrl);
+      await expect(exact).toContainText(`Greenhouse EU posting: ${jobUrl}`);
+      await expect(exact).toContainText(/Manual review only.*Auto-submit is unavailable/i);
+      await expect(exact.getByRole("radio", { name: "Review only", exact: true })).toBeChecked();
+      await expect(exact.getByRole("radio", { name: "Auto-submit this posting", exact: true })).toBeDisabled();
+      await expect(queue).toBeDisabled();
+      expect(writes.map(w => w.p_action)).toEqual(["settings.put"]);
+      expect(backend.pipelineRuns).toHaveLength(0); expect(backend.pipelineTasks).toHaveLength(0);
+    }
+    expect(imports).toEqual([jobUrl, recommendation].map(url => ({ url, mode: "exact-greenhouse" })));
+    expect(previews).toEqual([{ postingId, bindingId: AGENT_A }, { postingId, bindingId: AGENT_A }]);
+    await exact.getByLabel("I approve this exact posting for manual review only.").check();
+    await queue.click();
+    const timeline = panel.getByRole("region", { name: "Pipeline task timeline" });
+    await expect(timeline).toContainText("Exact posting · Review only");
+    await expect(timeline).toContainText("Ready for manual review");
+    await expect(timeline.getByRole("link", { name: "View task job" })).toHaveAttribute("href", jobUrl);
+    const manual = panel.getByRole("region", { name: "Manual queue and match learning" });
+    await expect(original).toBeVisible();
+    await expect(manual.getByRole("link", { name: "View exact job", exact: true })).toHaveAttribute("href", jobUrl);
+    await expect(manual.getByRole("button", { name: openName, disabled: false })).toHaveCount(0);
+    expect(writes.map(w => w.p_action)).toEqual(["settings.put", "exact.queue"]);
+    expect(writes[1].p_args).toEqual({ postingId, version, bindingId: AGENT_A, profileRevision: 1, settingsRevision: 2, answersRevision: 4,
+      mode: "review", approvalId: expect.any(String), confirm: true });
+    expect(backend.pipelineRuns).toMatchObject([{ scope: "exact", mode: "review", task_count: 1 }]);
+    expect(backend.pipelineTasks).toMatchObject([{ id: TASK_A, status: "waiting_review", job: { jobUrl, externalId: "5036466101" }, evidence: null }]);
+  });
+
+  test("an exact preview without a consistent manual_only policy offers no approval @integration @simulated", async ({ page, backend }) => {
+    setup(backend); backend.pipelineSettings.get(USER_A)!.data.autoSubmit = true;
+    const writes = recordMutations(page), bearer = await signedInSession(page);
+    await fixtureImports(page, bearer);
+    const policies = [{ autoAllowed: false }, { reviewPolicy: "manual_only", autoAllowed: true }];
+    let previews = 0;
+    await page.route(rpc, async route => {
+      const request = route.request();
+      if (request.method() !== "POST" || request.postDataJSON().p_action !== "exact.preview" || await request.headerValue("authorization") !== bearer) return route.fallback();
+      return route.fulfill({ json: { ...match, id: postingId, version, bindingId: AGENT_A, profileRevision: 1, settingsRevision: 1, answersRevision: 4,
+        needsExactSwitch: false, ...policies[previews++] } });
+    });
+    const panel = await openPipeline(page), exact = panel.getByRole("region", { name: "Review one exact posting" });
+    await exact.getByLabel("Greenhouse posting URL").fill(jobUrl);
+    for (let i = 0; i < policies.length; i++) {
+      await exact.getByRole("button", { name: "Preview posting", exact: true }).click();
+      await expect(panel.getByRole("alert")).toContainText(/review.only verification is unavailable/i);
+      expect(previews).toBe(i + 1);
+      await expect(exact.getByRole("button", { name: "Queue this posting", exact: true })).toHaveCount(0);
+    }
+    expect(writes).toEqual([]); expect(backend.pipelineRuns).toEqual([]); expect(backend.pipelineTasks).toEqual([]);
+  });
+
+  test("an older or offline PC keeps the exact link; only the ready capable PC can request one manual open @integration @simulated", async ({ page, backend }) => {
+    setup(backend); backend.pipelineSettings.get(USER_A)!.data.autoSubmit = true; addApprovedReview(backend);
+    const pc = backend.pipelineAgents[0], capability = "greenhouse-eu-manual-open";
+    const capable = [...(pc.capabilities as string[]), capability];
+    // A different capable binding on the same account must not authorize the selected older PC.
+    backend.agentBindings.push({ ...backend.agentBindings[0], binding_id: AGENT_B, label: "Other capable PC" });
+    backend.pipelineAgents.push({ ...pc, binding_id: AGENT_B, label: "Other capable PC", capabilities: capable });
+    const writes = recordMutations(page), bearer = await signedInSession(page);
+    await page.route(rpc, async route => {
+      if (route.request().method() !== "POST" || await route.request().headerValue("authorization") !== bearer) return route.fallback();
+      const { p_action, p_args } = route.request().postDataJSON();
+      if (p_action !== "commands.request" || p_args.type !== "open_manual" || p_args.bindingId !== AGENT_A || p_args.args?.taskId !== TASK_A) return route.fallback();
+      const command = { user_id: USER_A, id: "70000000-0000-4000-8000-000000000001", binding_id: p_args.bindingId, type: p_args.type,
+        args: p_args.args, status: "queued", reason: null, created_at: new Date().toISOString() };
+      backend.pipelineCommands.push(command); return route.fulfill({ json: { command } });
+    });
+    const panel = await openPipeline(page);
+    const manual = panel.getByRole("region", { name: "Manual queue and match learning" });
+    const card = manual.getByRole("article", { name: `Match learning: ${job.title}` });
+    const link = card.getByRole("link", { name: "View exact job", exact: true });
+    const open = card.getByRole("button", { name: openName, exact: true, disabled: false });
+    const reload = panel.getByRole("button", { name: "Reload pipeline", exact: true });
+    const fallback = async () => {
+      await expect(reload).toBeEnabled(); // Not merely disabled while the new snapshot is loading.
+      await expect(link).toBeVisible(); await expect(link).toHaveAttribute("href", jobUrl);
+      await expect(open).toHaveCount(0);
+      expect(writes).toEqual([]);
+    };
+    await expect(panel.getByRole("status").filter({ hasText: "Online · ready" })).toBeVisible();
+    await fallback();
+    Object.assign(pc, { capabilities: capable, status: "offline" }); await reload.click();
+    await expect(panel.getByRole("status").filter({ hasText: "Offline · waiting for local worker" })).toBeVisible();
+    await fallback();
+    Object.assign(pc, { status: "ready", exact_only: false, heartbeat_at: new Date().toISOString() }); await reload.click();
+    await expect(panel.getByRole("button", { name: "Run my pipeline", exact: true })).toBeEnabled();
+    await fallback();
+    pc.exact_only = true; await reload.click();
+    await expect(open).toBeEnabled(); await open.click();
+    await expect(panel.getByRole("status").filter({ hasText: "Manual link handoff requested. No application was sent and no receipt was recorded." })).toBeVisible();
+    const timeline = panel.getByRole("region", { name: "Pipeline task timeline" });
+    await expect(timeline).toContainText("Ready for manual review");
+    await expect(timeline.getByText(/confirmation observed|confirmation recorded/i)).toHaveCount(0);
+    await expect(manual.getByRole("button", { name: /Grant scoped autonomy|Report manual application/, disabled: false })).toHaveCount(0);
+
+    // The PC stays ready and capable; an answer-bank revision alone invalidates its old approval.
+    backend.pipelineProfiles.get(USER_A)!.answers_revision = 5; await reload.click();
+    await expect(panel.getByRole("heading", { name: "Verified answer bank · revision 5", exact: true })).toBeVisible();
+    await expect(link).toHaveAttribute("href", jobUrl); await expect(open).toHaveCount(0);
+    expect(writes).toEqual([{ p_action: "commands.request", p_args: { bindingId: AGENT_A, type: "open_manual", args: { taskId: TASK_A } } }]);
+    expect(backend.pipelineCommands).toHaveLength(1); expect(backend.applyResults).toEqual([]);
+    expect(backend.pipelineRuns).toMatchObject([{ scope: "exact", mode: "review", task_count: 1 }]);
+    expect(backend.pipelineTasks).toMatchObject([{ id: TASK_A, status: "waiting_review", evidence: null }]);
+  });
+});
+
 test("exact task timeline distinguishes an offline computer, observed evidence and uncertain attempts @integration @simulated", async ({ page, backend }) => {
   backend.persona = "addon"; seed(backend, USER_A, "Alpha", false);
   const run = backend.pipelineRuns[0], task = backend.pipelineTasks[0], at = new Date().toISOString();
@@ -313,25 +533,29 @@ test("a revoked computer needs a new pairing, but restarting an offline binding 
   expect(calls(backend, "run.request")).toHaveLength(0);
 });
 
-test("browser approval pairs the companion without copying a code or starting a run", async ({ page, backend }) => {
-  backend.persona = "addon";
-  const id = "3e3718ea-c2c9-4717-801a-70bc0aefdb64";
-  backend.companionSetups.set(id, { label: "Setup Fixture PC", owner: null, paired: false });
-  await signIn(page);
-  await page.goto(`#/jobs?companionSetup=${id}`);
-  const approve = page.getByRole("button", { name: "Connect and start companion" });
-  await expect(page.getByText(/Setup Fixture PC/)).toBeVisible();
-  await expect(approve).toBeDisabled();
-  expect(backend.writes).not.toContain("setup.approve");
-  await page.getByLabel("The code matches the Windows setup window.").check();
-  await approve.click();
-  await expect(page.getByText(/Approved. Waiting for the companion/)).toBeVisible();
-  expect(backend.companionSetups.get(id)?.owner).toBe(backend.userId);
-  backend.companionSetups.get(id)!.paired = true;
-  await expect(page.getByText(/Checking for the worker’s first heartbeat/)).toBeVisible({ timeout: 12_000 });
-  expect(backend.writes).not.toContain("pair.create");
-  expect(backend.pipelineRuns).toHaveLength(0);
-  expect(backend.pipelineTasks).toHaveLength(0);
+test.describe(() => {
+  // Keep each project's viewport, touch settings and network safeguards; only this setup flow needs a Windows UA.
+  test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36" });
+  test("browser approval pairs the companion without copying a code or starting a run", async ({ page, backend }) => {
+    backend.persona = "addon";
+    const id = "3e3718ea-c2c9-4717-801a-70bc0aefdb64";
+    backend.companionSetups.set(id, { label: "Setup Fixture PC", owner: null, paired: false });
+    await signIn(page);
+    await page.goto(`#/jobs?companionSetup=${id}`);
+    const approve = page.getByRole("button", { name: "Connect and start companion" });
+    await expect(page.getByText(/Setup Fixture PC/)).toBeVisible();
+    await expect(approve).toBeDisabled();
+    expect(backend.writes).not.toContain("setup.approve");
+    await page.getByLabel("The code matches the Windows setup window.").check();
+    await approve.click();
+    await expect(page.getByText(/Approved. Waiting for the companion/)).toBeVisible();
+    expect(backend.companionSetups.get(id)?.owner).toBe(backend.userId);
+    backend.companionSetups.get(id)!.paired = true;
+    await expect(page.getByText(/Checking for the worker’s first heartbeat/)).toBeVisible({ timeout: 12_000 });
+    expect(backend.writes).not.toContain("pair.create");
+    expect(backend.pipelineRuns).toHaveLength(0);
+    expect(backend.pipelineTasks).toHaveLength(0);
+  });
 });
 
 test("detects a real local companion without changing account pairing @integration @simulated", async ({ page, backend, baseURL }) => {

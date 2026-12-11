@@ -1,3 +1,4 @@
+import { needsGreenhouseExactReview } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 import { manualReceiptsForTask, type PipelineManualReceipt, type PipelineRun, type PipelineTask, type PipelineTaskStatus } from "../../services/applyPipeline";
 
 const LABELS: Record<PipelineTaskStatus, string> = {
@@ -18,7 +19,7 @@ export function describeTaskOutcome(task: PipelineTask, run: PipelineRun | undef
   let label = LABELS[task.status], next: string | undefined, time: string | undefined;
   const reason = task.reason;
   if (task.status === "submitted") {
-    if (task.confirmationRecordedAt && run?.mode === "auto") { label = "Submitted · confirmation observed"; time = task.confirmationRecordedAt; }
+    if (!needsGreenhouseExactReview(task.job.jobUrl) && task.confirmationRecordedAt && run?.mode === "auto") { label = "Submitted · confirmation observed"; time = task.confirmationRecordedAt; }
     else next = reconcile;
   } else if (task.status === "unverified") next = reconcile;
   else if (task.status === "manual_applied") {
@@ -31,7 +32,9 @@ export function describeTaskOutcome(task: PipelineTask, run: PipelineRun | undef
   } else if (task.status === "waiting_review" && exact && reason === "grant_revoked") {
     label = "Submission permission revoked"; next = "This posting cannot submit automatically. Review it manually or leave it stopped.";
   } else if (task.status === "waiting_review" && exact && run.mode === "review" && reason === "Manual review only; nothing was submitted.") {
-    label = "Ready for manual review"; next = "Use ‘Open exact job on local agent’ in the manual queue. Opening the posting does not fill or submit it.";
+    label = "Ready for manual review";
+    next = needsGreenhouseExactReview(task.job.jobUrl) ? "Open the original posting yourself, or request a link handoff on a compatible online computer. No application or receipt is recorded by opening it."
+      : "Use ‘Open exact job on local agent’ in the manual queue. Opening the posting does not fill or submit it.";
   } else if (exact && (task.status === "queued" || task.status === "in_progress") && !readiness?.ready) {
     label = readiness?.online ? "Waiting for computer readiness" : "Waiting for computer";
     next = "Start or resume the companion on the selected computer. Keep the existing approval; do not queue a second task.";

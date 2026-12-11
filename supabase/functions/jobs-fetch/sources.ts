@@ -2,6 +2,7 @@
    before DNS on every redirect; we never follow POST redirects. */
 import { checkUrl, readBodyText, safeFetch, SafeFetchError, type SafeFetchOptions } from "../_shared/safeFetch.ts";
 import { parseWorkdayRef, parseWorkdayPostings } from "../_shared/workdayFeed.ts";
+import { parseGreenhousePostingUrl } from "../_shared/greenhousePostingUrl.ts";
 
 const GREENHOUSE_API = "https://boards-api.greenhouse.io/v1/boards";
 const HOSTS = new Map<string, readonly string[]>([
@@ -83,8 +84,17 @@ export async function fetchGreenhouseListings(board: string, request = safeFetch
     fetchFeedJson<{ jobs?: GreenhouseListing[] } | null>("greenhouse", `${url}/jobs`, {}, request),
   ]);
   if (!Array.isArray(data?.jobs)) throw new Error("invalid Greenhouse jobs payload");
-  const jobs = data.jobs.filter(j => j && typeof j.title === "string" && /^\d{1,20}$/.test(String(j.id)))
-    .map(j => ({ ...j, published: dateTime(j.first_published), updated: dateTime(j.updated_at) }));
+  const jobs = data.jobs.flatMap(j => {
+    if (!j || typeof j.title !== "string" || !/^\d{1,20}$/.test(String(j.id)) || typeof j.absolute_url !== "string") return [];
+    const dest = checkUrl(j.absolute_url);
+    if (!dest.ok) return [];
+    const posting = parseGreenhousePostingUrl(j.absolute_url);
+    if (posting ? posting.board !== board.toLowerCase() || posting.externalId !== String(j.id) : /(^|\.)greenhouse\.io$/.test(dest.url.hostname)) return [];
+    // Other employer career links remain public listings, not exact Greenhouse identities.
+    return [{ ...j, absolute_url: posting?.url ?? dest.url.href, region: posting?.region,
+      externalId: posting?.region === "eu" ? `eu:${posting.board}:${posting.externalId}` : String(j.id),
+      published: dateTime(j.first_published), updated: dateTime(j.updated_at) }];
+  });
   if (data.jobs.length > 0 && jobs.length === 0) throw new Error("Greenhouse response contained no usable postings");
   const details = jobs.filter(j => !j.published)
     .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).slice(0, 12);
@@ -92,14 +102,21 @@ export async function fetchGreenhouseListings(board: string, request = safeFetch
     await Promise.all(details.slice(offset, offset + 6).map(async job => {
       const detail = await fetchFeedJson<GreenhouseListing | null>("greenhouse", `${url}/jobs/${job.id}`, { timeoutMs: 4_000, maxRedirects: 0 }, request).catch(() => null);
       if (!detail || String(detail.id) !== String(job.id)) return;
+      if (job.region && (job.region === "eu" || detail.absolute_url)) {
+        const source = parseGreenhousePostingUrl(detail.absolute_url);
+        if (!source || source.region !== job.region || source.board !== board.toLowerCase() || source.externalId !== String(job.id)) return;
+      }
       job.published = dateTime(detail.first_published);
       if (!job.content && typeof detail.content === "string") job.content = detail.content;
     }));
   }
   return {
     company: typeof info?.name === "string" && info.name.trim() ? info.name : board,
+    // Registry records describe a US automation board. A configured EU feed
+    // is discoverable without creating a corresponding US execution target.
+    canRegisterApplyBoard: jobs.some(job => job.region === "us"),
     jobs: jobs.map(job => ({
-      id: job.id, title: job.title, absolute_url: job.absolute_url, location: job.location, content: job.content,
+      id: job.id, externalId: job.externalId, title: job.title, absolute_url: job.absolute_url, location: job.location, content: job.content,
       postedAt: job.published,
       meta: job.published ? { postedAtSource: "first_published" as const } : {},
     })),

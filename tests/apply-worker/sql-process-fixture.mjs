@@ -69,7 +69,7 @@ const settings = actor('settings.put', { expectedRevision: initial.revision, set
   roles: ['Software Engineer'], locations: ['Remote'], requireWorkAuthorization: false, dailyCap: 10, weeklyCap: 50, employerDailyCap: 5 } }).settings;
 const dir = path.join(root, 'tests', 'apply-worker', 'evidence'); mkdirSync(dir, { recursive: true });
 if (process.argv.includes('--exact')) {
-  for (const migration of ['20261202040125_apply_companion_setup', '20261205090000_apply_exact_posting', '20261208091000_verified_job_shortlist']) {
+  for (const migration of ['20261202040125_apply_companion_setup', '20261205090000_apply_exact_posting', '20261208091000_verified_job_shortlist', '20261210090000_greenhouse_eu_manual_review']) {
     query(read(`migrations/${migration}.sql`));
   }
   const exact = await runExactOutcomeProof({ user, binding, actor, agent, query, quote, fixturePortal });

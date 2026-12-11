@@ -2,7 +2,8 @@ import { memo } from "react";
 import type { CareerProfile, JobPosting } from "../../types";
 import { VERDICT_META, salaryLabel } from "../../services/jobs";
 import type { MatchVerdict } from "../../types";
-import { sourceLabel, trustOf } from "../../services/importJob";
+import { postingCapabilityLabel, sourceLabel, trustOf } from "../../services/importJob";
+import { needsGreenhouseExactReview } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 import { jdKeywords } from "../../services/applyKit";
 import { STATUS_META, STATUS_ORDER, type ApplyStatus, type ApplyTrack } from "../../services/applyTrack";
 import {Chip} from "../ui";
@@ -64,6 +65,7 @@ export const MatchFeedCard = memo(function MatchFeedCard({
         </span>
         {j.url && <a href={j.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full border border-acc1/30 bg-acc1/5 px-2 py-0.5 text-[11px] font-bold text-acctxt transition-all hover:bg-acc1/15">View →</a>}
       </div>
+      <p className="mt-1 text-[11px] text-mut" aria-label="Posting capabilities">{postingCapabilityLabel(j.source, j.url)}</p>
       {!locked && (m.matched.length || m.missing.length || m.blockers.length) && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px]">
           {m.matched.length > 0 && (
@@ -106,9 +108,9 @@ export const MatchFeedCard = memo(function MatchFeedCard({
           <button
             className="rounded-full border border-ok/30 bg-ok/10 px-2.5 py-0.5 text-[11.5px] font-bold text-ok transition-all hover:bg-ok/20"
             onClick={() => onApply(j)}
-            title={`Open the official application on ${sourceLabel(j.source)}`}
+            title={needsGreenhouseExactReview(j.url) ? "Open for manual review without marking applied" : `Open the official application on ${sourceLabel(j.source)}`}
           >
-            🔗 Apply on {sourceLabel(j.source)} ↗
+            {needsGreenhouseExactReview(j.url) ? "Review on Greenhouse ↗" : `🔗 Apply on ${sourceLabel(j.source)} ↗`}
           </button>
           {m.blockers.map((b, i) => (
             <span key={i} className="text-warn">⚠️ {b}</span>

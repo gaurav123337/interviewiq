@@ -1,0 +1,258 @@
+name: Release Windows Companion
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing protected apply-companion-vX.Y.Z tag on this exact main commit
+        required: true
+        type: string
+      approve_publication:
+        description: I authorize private signing and an owner-attended publication ceremony after all gates
+        required: true
+        type: boolean
+        default: false
+      confirm_redistribution:
+        description: Owner has cleared redistribution of all bundled binaries, licenses and compiler use
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: official-windows-companion-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  OWNER_APPROVED: ${{ inputs.approve_publication }}
+  REDISTRIBUTION_CONFIRMED: ${{ inputs.confirm_redistribution }}
+  APPLY_WINDOWS_RELEASE_ENABLED: ${{ vars.APPLY_WINDOWS_RELEASE_ENABLED }}
+  APPLY_WINDOWS_REDISTRIBUTION_CLEARED: ${{ vars.APPLY_WINDOWS_REDISTRIBUTION_CLEARED }}
+  APPLY_WINDOWS_TAG_RULESET_ID: ${{ vars.APPLY_WINDOWS_TAG_RULESET_ID }}
+  APPLY_WINDOWS_INSTALLER_PUBLISHER: ${{ vars.APPLY_WINDOWS_INSTALLER_PUBLISHER }}
+  APPLY_WINDOWS_INSTALLER_SIGNER_THUMBPRINT: ${{ vars.APPLY_WINDOWS_INSTALLER_SIGNER_THUMBPRINT }}
+
+jobs:
+  source:
+    name: Establish protected release source
+    permissions:
+      contents: read
+      actions: read # Read-only environment/reviewer and deployment-branch policy checks.
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'gaurav123337/interviewiq' && github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_ref == 'gaurav123337/interviewiq/.github/workflows/windows-companion-release.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag_object: ${{ steps.source.outputs.tag_object }}
+      previous_tag: ${{ steps.source.outputs.previous_tag }}
+      previous_sha256: ${{ steps.source.outputs.previous_sha256 }}
+      controls_sha256: ${{ steps.controls.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.23.5
+          package-manager-cache: false
+      - id: source
+        run: node packaging/windows/release.mjs source
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node --test tests/apply-worker/windows-release.test.mjs
+      - id: controls
+        name: Isolate the exact protected-source clean harness (no checkout on test machines)
+        shell: bash
+        run: |
+          set -eu
+          zip -j "$RUNNER_TEMP/controls.zip" packaging/windows/{clean-smoke.ps1,release-policy.ps1,smoke-lifecycle.mjs}
+          digest=$(sha256sum "$RUNNER_TEMP/controls.zip")
+          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: companion-controls-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/controls.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  build:
+    name: Test protected-source policy without signer or staging access
+    needs: source
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.23.5
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run test:apply:companion
+      - run: node --test tests/apply-worker/windows-release.test.mjs
+      - run: ./tests/apply-worker/windows-release-policy.ps1
+
+  sign:
+    name: Sign Windows companion
+    permissions:
+      contents: read
+      actions: read
+    needs: [source, build]
+    environment: windows-companion-signing
+    runs-on:
+      group: interviewiq-companion-signers
+      labels: interviewiq-companion-signer-x64
+    timeout-minutes: 45
+    outputs:
+      installer_sha256: ${{ steps.sign.outputs.installer_sha256 }}
+      launcher_sha256: ${{ steps.sign.outputs.launcher_sha256 }}
+      uninstaller_sha256: ${{ steps.sign.outputs.uninstaller_sha256 }}
+      publisher: ${{ steps.sign.outputs.publisher }}
+      signer_thumbprint: ${{ steps.sign.outputs.signer_thumbprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.23.5
+          package-manager-cache: false
+      - name: Recheck immutable tag and protected main after signing approval
+        shell: powershell
+        run: node packaging/windows/release.mjs source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG_OBJECT: ${{ needs.source.outputs.tag_object }}
+      - name: Install pinned, hash-verified Inno compiler
+        shell: powershell
+        run: ./packaging/windows/install-compiler.ps1
+      - id: sign
+        shell: powershell
+        run: ./packaging/windows/sign-package.ps1
+        env:
+          APPLY_WINDOWS_PRIVATE_STAGE: ${{ vars.APPLY_WINDOWS_PRIVATE_STAGE }}
+          APPLY_WINDOWS_SIGNTOOL: ${{ vars.APPLY_WINDOWS_SIGNTOOL }}
+          APPLY_WINDOWS_TIMESTAMP_URL: ${{ vars.APPLY_WINDOWS_TIMESTAMP_URL }}
+
+  smoke:
+    name: Smoke ${{ matrix.scenario }} on disposable Windows ${{ matrix.os }} x64
+    needs: [source, sign]
+    permissions: {}
+    runs-on:
+      group: interviewiq-companion-clean
+      labels: interviewiq-clean-win${{ matrix.os }}-x64
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['10', '11']
+        scenario: ['fresh', 'transition']
+    timeout-minutes: 45
+    steps:
+      # Pinned Actions use the runner's internal runtime. No checkout, setup-node, npm, Git, or browser installation.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: companion-controls-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/controls-input
+      - name: Verify protected harness bytes, then run isolated standard-user smoke
+        shell: powershell
+        env:
+          CONTROLS_SHA256: ${{ needs.source.outputs.controls_sha256 }}
+          INSTALLER_SHA256: ${{ needs.sign.outputs.installer_sha256 }}
+          LAUNCHER_SHA256: ${{ needs.sign.outputs.launcher_sha256 }}
+          UNINSTALLER_SHA256: ${{ needs.sign.outputs.uninstaller_sha256 }}
+          PREVIOUS_TAG: ${{ needs.source.outputs.previous_tag }}
+          PREVIOUS_SHA256: ${{ needs.source.outputs.previous_sha256 }}
+          APPLY_WINDOWS_SIGNTOOL: ${{ vars.APPLY_WINDOWS_SIGNTOOL }}
+          SMOKE_OS: ${{ matrix.os }}
+          SMOKE_SCENARIO: ${{ matrix.scenario }}
+          APPLY_WINDOWS_PRIVATE_STAGE: ${{ vars.APPLY_WINDOWS_PRIVATE_STAGE }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'controls-input/controls.zip'
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:CONTROLS_SHA256) { throw 'Untrusted clean harness' }
+          $controls = Join-Path $env:RUNNER_TEMP 'qa-controls'
+          if (Test-Path -LiteralPath $controls) { throw 'Clean VM work directory is not fresh' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $controls
+          & (Join-Path $controls 'clean-smoke.ps1')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: companion-smoke-${{ matrix.os }}-${{ matrix.scenario }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/smoke-${{ matrix.os }}-${{ matrix.scenario }}.json
+          if-no-files-found: error
+
+  clean:
+    name: Verify signed installer on clean Windows
+    needs: [source, sign, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: companion-smoke-10-fresh-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/10-fresh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: companion-smoke-10-transition-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/10-transition
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: companion-smoke-11-fresh-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/11-fresh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: companion-smoke-11-transition-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/11-transition
+      - run: node packaging/windows/release.mjs clean
+        env:
+          INSTALLER_SHA256: ${{ needs.sign.outputs.installer_sha256 }}
+          LAUNCHER_SHA256: ${{ needs.sign.outputs.launcher_sha256 }}
+          UNINSTALLER_SHA256: ${{ needs.sign.outputs.uninstaller_sha256 }}
+          PREVIOUS_TAG: ${{ needs.source.outputs.previous_tag }}
+          PREVIOUS_SHA256: ${{ needs.source.outputs.previous_sha256 }}
+
+  publish:
+    name: Publish Windows companion
+    needs: [source, sign, clean]
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'gaurav123337/interviewiq' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.approve_publication && inputs.confirm_redistribution
+    environment: windows-companion-publication
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.23.5
+          package-manager-cache: false
+      - name: Open owner ceremony and verify final immutable public bytes (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SETTINGS_TOKEN: ${{ secrets.APPLY_WINDOWS_RELEASE_SETTINGS_TOKEN }}
+          EXPECTED_TAG_OBJECT: ${{ needs.source.outputs.tag_object }}
+          PREVIOUS_TAG: ${{ needs.source.outputs.previous_tag }}
+          PREVIOUS_SHA256: ${{ needs.source.outputs.previous_sha256 }}
+          INSTALLER_SHA256: ${{ needs.sign.outputs.installer_sha256 }}
+          PROOF_FILE: ${{ runner.temp }}/companion-release.json
+          SIGNED_PUBLISHER: ${{ needs.sign.outputs.publisher }}
+          SIGNED_THUMBPRINT: ${{ needs.sign.outputs.signer_thumbprint }}
+        run: node packaging/windows/release.mjs observe
+      - name: Upload post-publication proof only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: companion-release-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/companion-release.json
+          retention-days: 90
+          if-no-files-found: error

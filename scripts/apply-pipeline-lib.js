@@ -316,7 +316,8 @@ export function decideVerifiedJob(job, { profile, settings = {}, learning, setti
     && Number.isSafeInteger(row.settingsRevision) && row.settingsRevision > 0 && Number.isFinite(time(row[timestamp])) && time(row[timestamp]) <= n;
   const feedback = Array.isArray(learning?.feedback) ? learning.feedback.filter(row => active(row, 'confirmedAt')
     && ['exact', 'similar'].includes(row.scope) && ['apply', 'skip'].includes(row.verdict)) : [];
-  if (feedback.some(f => f.verdict === 'skip' && (f.scope === 'similar' && f.similarityKey === similarityKey || f.scope === 'exact' && f.jobUrl === job?.jobUrl))) codes.push('user_skip_similar');
+  if (feedback.some(f => f.verdict === 'skip' && (f.scope === 'similar' && f.similarityKey === similarityKey && f.portal === portal
+    || f.scope === 'exact' && f.jobUrl === job?.jobUrl))) codes.push('user_skip_similar');
   const gaps = requirements.filter(g => !g.core && !g.anyOf.some(s => confirmed.has(s))).map(g => g.anyOf.join('/'));
   let status = codes.length ? 'manual_actionable' : gaps.length ? gaps.length <= 2 && match.score >= 60 ? 'waiting_match_answer' : 'manual_actionable' : 'eligible_review';
   if (status === 'manual_actionable' && !codes.length) codes.push('too_many_skill_gaps');
