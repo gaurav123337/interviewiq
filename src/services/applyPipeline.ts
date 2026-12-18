@@ -11,6 +11,7 @@ export interface ExactPostingPreview {
   state: "shortlist" | "needs_review" | "rejected"; score: number | null; reason: string | null;
   matched: string[][]; missing: string[][];
   profileRevision: number | null; settingsRevision: number | null; answersRevision: number | null;
+  maxAgeDays: number | null;
   autoAllowed: boolean; needsExactSwitch: boolean; reviewPolicy: "scoped" | "manual_only";
 }
 
@@ -483,6 +484,7 @@ export function createPipelineClient(userId: string) {
       score: row.score === null ? null : integer(row.score, 0, 100), reason: row.reason === null ? null : text(row.reason, 200),
       matched: groups(row.matched), missing: groups(row.missing), profileRevision: revision(row.profileRevision),
       settingsRevision: revision(row.settingsRevision), answersRevision: row.answersRevision === null ? null : integer(row.answersRevision),
+      maxAgeDays: row.maxAgeDays === undefined || row.maxAgeDays === null ? null : integer(row.maxAgeDays, 1, 90),
       autoAllowed, reviewPolicy, needsExactSwitch: bool(row.needsExactSwitch)
     };
   }

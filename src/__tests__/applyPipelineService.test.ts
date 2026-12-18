@@ -86,6 +86,19 @@ describe("pipeline request account fencing", () => {
     await expect(api.queueExactPosting({ ...preview, autoAllowed: true, reviewPolicy: "scoped" }, "auto", USER_A)).rejects.toThrow();
     expect(state.rpc).not.toHaveBeenCalled(); api.dispose();
   });
+  it("carries a not-scored outcome and the saved age limit without inventing a percentage", async () => {
+    const api = createPipelineClient(USER_A);
+    const job = { jobUrl: "https://job-boards.eu.greenhouse.io/valtech/jobs/5036466101", title: "Frontend Developer", company: "Valtech",
+      description: "", skills: ["react"], location: "Bengaluru", country: "IN", postedAt: "2026-11-18T07:16:43.000Z", source: "greenhouse", externalId: "5036466101" };
+    respond({ id: USER_A, bindingId: USER_B, version: 1, job, state: "needs_review", score: null, reason: "posting_age_unknown_or_stale",
+      matched: [["react"]], missing: [], profileRevision: 1, settingsRevision: 4, answersRevision: 1, autoAllowed: false,
+      needsExactSwitch: false, reviewPolicy: "manual_only", maxAgeDays: 30 });
+    const preview = await api.previewExactPosting(USER_A, USER_B);
+    expect(preview.score).toBeNull();
+    expect(preview.maxAgeDays).toBe(30);
+    expect(preview.reason).toBe("posting_age_unknown_or_stale");
+    api.dispose();
+  });
   it("normalizes bounded min/max salary and drops lease and secret metadata", async () => {
     const raw = { id: USER_A, run_id: USER_A, target_binding_id: USER_A, status: "queued", profile_revision: 1, settings_revision: 1, answers_revision: 0, score: 100, reason: null,
       lease_nonce: "sensitive-nonce", binding_token: "sensitive-token", job: { jobUrl: "https://careers.example.com/job/test", title: "Engineer", company: "Example", description: "", skills: ["typescript"], location: "Remote", salary: { min: 100000, max: 150000, currency: "USD", period: "year" } } };

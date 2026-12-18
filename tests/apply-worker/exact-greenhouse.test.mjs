@@ -139,3 +139,73 @@ test("configured EU feed rows use regional storage IDs and are not US automation
   deepEqual(both.jobs.map(job => job.externalId), ["eu:valtech:5036466101", "5036466101"]); equal(both.canRegisterApplyBoard, true);
   await rejects(feed([{ ...euJob, absolute_url: eu.replace("/valtech/", "/other/") }]), /no usable postings/);
 });
+
+const euOffices = [
+  { id: 4022151101, name: "Ahmedabad", location: null, parent_id: 4021939101, child_ids: [] },
+  { id: 4021940101, name: "Bengaluru", location: null, parent_id: 4021939101, child_ids: [] },
+  { id: 4021997101, name: "Gurgaon", location: null, parent_id: 4021939101, child_ids: [] },
+  { id: 4021941101, name: "Pune", location: null, parent_id: 4021939101, child_ids: [] },
+];
+const indiaOffice = { id: 4021939101, name: "India", location: null, parent_id: 4021933101,
+  child_ids: euOffices.map(office => office.id) };
+
+test("resolves a country only through an exact office match and its attested parent", async () => {
+  const load = await importer(), requests = [];
+  const get = async url => {
+    requests.push(url);
+    if (url.endsWith("/jobs/5036466101")) return Response.json({ ...euJob, offices: euOffices });
+    if (url.endsWith("/offices/4021939101")) return Response.json(indiaOffice);
+    throw new Error(`unexpected ${url}`);
+  };
+  const { job } = await load(eu, get);
+  equal(job.country, "IN");
+  deepEqual(requests, ["https://boards-api.greenhouse.io/v1/boards/valtech/jobs/5036466101",
+    "https://boards-api.greenhouse.io/v1/boards/valtech/offices/4021939101"]);
+});
+
+test("leaves country unknown when the office match is absent, ambiguous or unlinked", async () => {
+  const load = await importer();
+  const cases = [
+    { offices: [], read: 0 },
+    { offices: [euOffices[1], { ...euOffices[1], id: 4021940102 }], read: 0 },
+    { offices: [euOffices[1]], parent: { ...indiaOffice, child_ids: [999] }, read: 1 },
+    { offices: [euOffices[1]], parent: { ...indiaOffice, name: "APAC", parent_id: null }, read: 1 },
+    { offices: [euOffices[1]], parent: { ...indiaOffice, name: "Georgia", parent_id: null }, read: 1 },
+  ];
+  for (const item of cases) {
+    let reads = 0;
+    const get = async url => {
+      if (url.endsWith("/jobs/5036466101")) return Response.json({ ...euJob, offices: item.offices });
+      reads += 1;
+      if (item.parent && url.endsWith("/offices/4021939101")) return Response.json(item.parent);
+      throw new Error(`unexpected ${url}`);
+    };
+    const { job } = await load(eu, get);
+    equal(job.country, undefined);
+    equal(reads, item.read);
+  }
+});
+
+test("uses an explicit provider country before office enrichment", async () => {
+  const load = await importer(), requests = [];
+  const get = async url => { requests.push(url); return Response.json({ ...euJob, country: "India", offices: euOffices }); };
+  const { job } = await load(eu, get);
+  equal(job.country, "IN");
+  equal(requests.length, 1);
+});
+
+test("accepts a country directly attested by the matched office", async () => {
+  const load = await importer();
+  const office = { id: 4021940101, name: "Bengaluru", location: { name: "India" }, parent_id: null, child_ids: [] };
+  const { job } = await load(eu, async () => Response.json({ ...euJob, offices: [office] }));
+  equal(job.country, "IN");
+});
+
+test("ambiguous country names require an explicit provider country field", async () => {
+  const { greenhouseCountry } = await import("../../supabase/functions/_shared/greenhouseCountry.ts");
+  equal(greenhouseCountry("India"), "IN");
+  equal(greenhouseCountry("IN"), "IN");
+  equal(greenhouseCountry("Georgia"), null);
+  equal(greenhouseCountry("Georgia", true), "GE");
+  equal(greenhouseCountry("Bengaluru"), null);
+});
