@@ -22,6 +22,8 @@ Only a separate, eligible **Review only** approval creates a task. Use **View ex
 
 **EU rollout order:** Apply `20261210090000_greenhouse_eu_manual_review.sql` after the P2 schema. If it reports conflicting existing feed identities, reconcile those rows before retrying rather than overwriting them. Deploy the matching `import-job` and `jobs-fetch` functions, then the web build. Preview and browser-link review do not require a new installer. The optional PC handoff requires an updated, capable installed companion; a web deployment does not update existing installations or authorize an application.
 
+Country evidence is conservative: a posting may receive a country only from the provider's explicit field or from an exact board-office match whose parent chain is attested by Greenhouse. Missing, ambiguous or contradictory office data stays unknown; a city name alone is never promoted to a country. A preview or shortlist entry that stops before skill scoring shows **Not scored**, not 0%, and a stale-date preview rejection states the posting age against the saved limit.
+
 ## Manual fallback and application preferences
 
 The following commands are for developers and systems without the Windows installer.

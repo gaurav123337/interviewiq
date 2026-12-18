@@ -1,4 +1,5 @@
 import { parseGreenhousePostingUrl } from "./greenhousePostingUrl.ts";
+import { greenhouseCountry, resolveGreenhouseCountry } from "./greenhouseCountry.ts";
 import { stripHtml } from "./importPage.ts";
 import { readBodyText, safeFetch } from "./safeFetch.ts";
 
@@ -18,9 +19,9 @@ export async function loadExactGreenhouse(raw: string, request = safeFetch) {
   if (!target) throw new ExactGreenhouseError("Paste the direct HTTPS link to one Greenhouse job posting.", 400);
   const options = { timeoutMs: 8000, maxRedirects: 0, allowDestination: (url: URL) => url.origin === "https://boards-api.greenhouse.io" };
   const boardUrl = `${API}/${target.board}`;
-  async function get(url: string, limit: number): Promise<Record<string, unknown>> {
+  async function get(url: string, limit: number, timeoutMs = 8000): Promise<Record<string, unknown>> {
     let response: Response;
-    try { response = await request(url, options); }
+    try { response = await request(url, { ...options, timeoutMs }); }
     catch { throw new ExactGreenhouseError("Greenhouse could not be reached safely. Open the posting manually.", 502); }
     if (!response.ok) throw new ExactGreenhouseError("The Greenhouse posting is closed or unavailable. Open it manually to check.", response.status === 404 || response.status === 410 ? 404 : 502);
     try {
@@ -41,6 +42,16 @@ export async function loadExactGreenhouse(raw: string, request = safeFetch) {
   const company = text(data.company_name, 200) || text((await get(boardUrl, 180_000)).name, 200);
   if (!company) throw new ExactGreenhouseError("The posting has no verified employer name.", 422);
   const location = text((data.location as { name?: unknown } | null)?.name, 200);
+  /* A country is optional evidence, never an import precondition. Only the
+     provider's explicit field or an attested board-office hierarchy may supply
+     it; an enrichment failure leaves it unknown and keeps the preview honest. */
+  let country = greenhouseCountry(data.country, true);
+  if (!country && location) {
+    try {
+      country = await resolveGreenhouseCountry(location, data.offices, officeId =>
+        get(`${boardUrl}/offices/${officeId}`, 64_000, 4000));
+    } catch { country = null; }
+  }
   // Preserve paragraph/list boundaries for the verified requirement parser.
   const description = typeof data.content === "string" ? data.content
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
@@ -51,7 +62,8 @@ export async function loadExactGreenhouse(raw: string, request = safeFetch) {
   const published = typeof data.first_published === "string" && /^\d{4}-\d{2}-\d{2}T/.test(data.first_published) ? Date.parse(data.first_published) : NaN;
   return {
     board: target.board, externalId: target.externalId,
-    job: { jobUrl: canonical.url, title, company, description, location, remote: /^remote\b/i.test(location), postedAt: Number.isFinite(published) ? new Date(published).toISOString() : null,
+    job: { jobUrl: canonical.url, title, company, description, location, ...(country ? { country } : {}),
+      remote: /^remote\b/i.test(location), postedAt: Number.isFinite(published) ? new Date(published).toISOString() : null,
       source: "greenhouse", externalId: target.externalId }
   };
 }

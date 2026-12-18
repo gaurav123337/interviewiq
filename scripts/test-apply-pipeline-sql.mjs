@@ -116,6 +116,11 @@ execute(database, `create table public.test_eu_before_replay as ${pendingEu};`);
 execute(database, euReview.replace(/\r\n/g, "\n"));
 execute(database, `select public.test_eu_upgrade_fences(); select public.test_apply_pipeline_assert((select count(*) from public.test_eu_before_replay)=1
   and not exists(table public.test_eu_before_replay except ${pendingEu}),'replay preserves an outstanding exact EU review and its command');`);
+const explanations = read("migrations/20261216090000_match_explanations.sql");
+execute(database, explanations);
+execute(database, explanations);
+execute(database, read("tests/match-explanations.sql"));
+execute(database, read("tests/apply-pipeline-matching.sql"));
 execute(database, read("tests/apply-exact-posting.sql"));
 const exactVotes = await Promise.all([raceSql('select public.test_apply_exact_race();'), raceSql('select public.test_apply_exact_race();')]);
 if (exactVotes.some(result => result.code !== 0)) throw new Error(`Concurrent exact approval failed: ${exactVotes.map(result => result.error).join('; ')}`);
