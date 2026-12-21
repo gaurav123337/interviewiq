@@ -25,6 +25,7 @@ import { extractSalary, type SalaryBand } from "../_shared/salary.ts";
 import { extractFromJsonLd, parseMeta, robotsAllows, stripHtml, type RawJobPage, isListingPage, extractListingLinks } from "../_shared/importPage.ts";
 import { ExactGreenhouseError, loadExactGreenhouse } from "../_shared/exactGreenhouse.ts";
 import { isGenericJobPageDestination, needsGreenhouseExactReview } from "../_shared/greenhousePostingUrl.ts";
+import { parseManualCaptureUrl } from "../_shared/manualCaptureUrl.ts";
 import { serviceClient } from "../_shared/serviceClient.ts";
 
 function fetchImportPage(url: string, options: { timeoutMs: number }) {
@@ -83,6 +84,12 @@ Deno.serve(async (req) => {
     if (mode === "exact-greenhouse") return await importExact(req, url, headers);
     if (needsGreenhouseExactReview(url)) return new Response(JSON.stringify({ ok: false,
       error: "Use Application setup → Review one exact posting for this Greenhouse link. No page was fetched or queued." }), { status: 422, headers });
+    /* Gated portals are never fetched by the server: the owner saves the link
+       and enters the details privately in Application setup. No cookies,
+       credentials or session data are used and nothing is queued. */
+    const manualTarget = parseManualCaptureUrl(url);
+    if (manualTarget) return new Response(JSON.stringify({ ok: false, manualCapture: true, portal: manualTarget.portal,
+      error: `InterviewIQ does not fetch ${manualTarget.portal === "naukri" ? "Naukri" : "LinkedIn"} postings. Use Jobs → Application setup → Private manual capture for Naukri or LinkedIn to enter the details yourself. No page was fetched or queued.` }), { status: 422, headers });
 
     /* robots.txt guardrail — blocks before any page fetch (safeFetch: https,
        public hosts only; a blocked robots URL is treated as unreachable) */

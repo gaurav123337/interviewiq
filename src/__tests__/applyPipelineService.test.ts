@@ -80,11 +80,43 @@ describe("pipeline request account fencing", () => {
     const raw = { id: USER_A, bindingId: USER_B, version: 1, job, state: "shortlist", score: 100, reason: null, matched: [], missing: [], profileRevision: 1, settingsRevision: 1, answersRevision: 0, autoAllowed: false, needsExactSwitch: false };
     respond(raw); await expect(api.previewExactPosting(USER_A, USER_B)).rejects.toThrow(/review.only/i);
     respond({ ...raw, reviewPolicy: "manual_only", autoAllowed: true }); await expect(api.previewExactPosting(USER_A, USER_B)).rejects.toThrow(/review.only/i);
-    respond({ ...raw, reviewPolicy: "manual_only" }); const preview = await api.previewExactPosting(USER_A, USER_B);
+    respond({ ...raw, reviewPolicy: "manual_only", provenance: "provider_verified" }); const preview = await api.previewExactPosting(USER_A, USER_B);
     expect(preview.reviewPolicy).toBe("manual_only");
+    expect(preview.provenance).toBe("provider_verified");
     state.rpc.mockClear();
     await expect(api.queueExactPosting({ ...preview, autoAllowed: true, reviewPolicy: "scoped" }, "auto", USER_A)).rejects.toThrow();
     expect(state.rpc).not.toHaveBeenCalled(); api.dispose();
+  });
+  it("requires a server-confirmed manual-only preview for gated captures and never queues auto", async () => {
+    const api = createPipelineClient(USER_A);
+    const jobUrl = "https://www.linkedin.com/jobs/view/1234567890";
+    const job = { jobUrl, title: "Frontend Engineer", company: "Acme", description: "TypeScript required.", skills: ["typescript"], location: "Bengaluru", country: "IN", source: "manual_capture", externalId: "1234567890", portal: "linkedin" };
+    const capture = { id: USER_A, portal: "linkedin", jobUrl, title: job.title, company: job.company, location: "Bengaluru", country: "IN",
+      description: job.description, postedAt: null, remote: false, version: 1, savedAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    respond({ captures: [capture] });
+    expect((await api.listManualCaptures())[0]).toMatchObject({ id: USER_A, portal: "linkedin", jobUrl, title: "Frontend Engineer", version: 1 });
+    respond({ capture });
+    const saved = await api.saveManualCapture({ url: "https://LinkedIn.com:443/jobs/view/software-engineer-1234567890/?trackingId=x#frag", title: " Frontend Engineer ", company: "Acme", location: "Bengaluru", country: "IN", description: "TypeScript required." });
+    expect(saved.jobUrl).toBe(jobUrl);
+    expect(state.rpc.mock.calls.at(-1)?.[1]).toEqual({ p_action: "manual.save", p_args: { url: jobUrl, title: "Frontend Engineer", company: "Acme", confirm: true, location: "Bengaluru", country: "IN", description: "TypeScript required." } });
+    await expect(api.saveManualCapture({ url: "https://www.linkedin.com/jobs/search/?currentJobId=1234567890", title: "T", company: "C" })).rejects.toThrow(/direct HTTPS link/);
+    const raw = { id: USER_A, bindingId: USER_B, version: 2, job, state: "shortlist", score: 100, reason: null, matched: [["typescript"]], missing: [],
+      profileRevision: 1, settingsRevision: 1, answersRevision: 1, autoAllowed: false, needsExactSwitch: false, reviewPolicy: "manual_only", provenance: "user_provided" };
+    respond(raw); const preview = await api.previewManualCapture(USER_A, USER_B);
+    expect(preview).toMatchObject({ reviewPolicy: "manual_only", provenance: "user_provided", autoAllowed: false });
+    state.rpc.mockClear();
+    await expect(api.queueExactPosting({ ...preview, autoAllowed: true, reviewPolicy: "scoped" }, "auto", USER_A)).rejects.toThrow(/eligible/);
+    await expect(api.queueExactPosting({ ...preview, reviewPolicy: "scoped" }, "review", USER_A)).rejects.toThrow(/eligible/);
+    expect(state.rpc).not.toHaveBeenCalled();
+    respond({ run: { id: USER_A, binding_id: USER_B, scope: "exact", mode: "review", status: "queued", profile_revision: 1, settings_revision: 1, answers_revision: 1, candidate_count: 1, task_count: 1, created_at: new Date().toISOString(), started_at: null, finished_at: null } });
+    const run = await api.queueExactPosting(preview, "review", USER_A);
+    expect(run).toMatchObject({ scope: "exact", mode: "review", taskCount: 1 });
+    expect(state.rpc.mock.calls[0][1]).toMatchObject({ p_action: "exact.queue", p_args: { mode: "review", confirm: true, postingId: USER_A, version: 2 } });
+    respond({ ...raw, reviewPolicy: "scoped", provenance: "user_provided" });
+    await expect(api.previewManualCapture(USER_A, USER_B)).rejects.toThrow(/review.only/i);
+    respond({ ...raw, reviewPolicy: "manual_only", provenance: "provider_verified" });
+    await expect(api.previewManualCapture(USER_A, USER_B)).rejects.toThrow(/review.only/i);
+    api.dispose();
   });
   it("carries a not-scored outcome and the saved age limit without inventing a percentage", async () => {
     const api = createPipelineClient(USER_A);

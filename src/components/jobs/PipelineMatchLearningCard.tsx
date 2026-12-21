@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { needsGreenhouseExactReview } from "../../../supabase/functions/_shared/greenhousePostingUrl";
+import { parseManualCaptureUrl } from "../../../supabase/functions/_shared/manualCaptureUrl";
 import { manualReceiptsForTask, type PipelineFeedbackScope, type PipelineFeedbackVerdict, type PipelineLearning, type PipelineLearningConfirmation, type PipelineMatchAnswer, type PipelineTask } from "../../services/applyPipeline";
 import { btnGhost, btnPrimary, btnSm } from "../ui";
 
@@ -38,6 +39,17 @@ export function PipelineMatchLearningCard({ task, outcomeLabel, learning, profil
   const validExpiry = remaining > 0 && remaining <= 30 * 86400000;
   const answered = learning?.questions.filter(row => row.taskId === task.id && bound(row));
   const receipts = manualReceiptsForTask(task, learning?.receipts ?? []);
+  const manualCapture = parseManualCaptureUrl(task.job.jobUrl);
+  if (manualCapture) return <article aria-label={`Match learning: ${task.job.title}`} className="rounded-lg border border-line/10 bg-deep/40 p-3 text-[12px]">
+    <h5 className="text-[13px] font-bold">{task.job.title}</h5>
+    <p>{task.job.company} · {task.job.location} · {outcomeLabel}</p>
+    <p className="my-2">User-provided {manualCapture.portal === "naukri" ? "Naukri" : "LinkedIn"} capture · unverified · Manual review only. Details were entered by you, not fetched from the portal. Opening the link does not fill a form, submit an application or record a receipt.</p>
+    <div className="flex flex-wrap gap-2">
+      <a className={btnGhost + btnSm} href={task.job.jobUrl} target="_blank" rel="noopener noreferrer">View original posting</a>
+    </div>
+    <p className="mt-1 text-[11px] text-mut">No local-agent handoff, match preference, autonomy grant or application receipt is available for a private manual capture.</p>
+    <p className="mt-2 whitespace-pre-wrap break-words">{task.reason ?? decision?.reason ?? "No verified match decision reported by this backend."}</p>
+  </article>;
   if (needsGreenhouseExactReview(task.job.jobUrl)) return <article aria-label={`Match learning: ${task.job.title}`} className="rounded-lg border border-line/10 bg-deep/40 p-3 text-[12px]">
     <h5 className="text-[13px] font-bold">{task.job.title}</h5>
     <p>{task.job.company} · {task.job.location} · {outcomeLabel}</p>

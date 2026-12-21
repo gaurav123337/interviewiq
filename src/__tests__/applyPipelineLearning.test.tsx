@@ -3,7 +3,7 @@ import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within, act } from "@testing-library/react";
 import type { PipelineClient, PipelineLearning, PipelineTask, PipelineMatchDecision } from "../services/applyPipeline";
 const mocks = vi.hoisted(() => ({ user: { id: "account-a" } as { id: string } | null, listeners: new Set<(value: { user: { id: string } | null }) => void>(), realLearning: false, backend: vi.fn(),
-  listAgents: vi.fn(), getSettings: vi.fn(), listRuns: vi.fn(), listTasks: vi.fn(), listSessions: vi.fn(), getProfile: vi.fn(), listAnswers: vi.fn(), listQuestions: vi.fn(), listBoards: vi.fn(), listLearning: vi.fn(), recordMatchFeedback: vi.fn(), answerMatchQuestion: vi.fn(), reportManualApplication: vi.fn(), grantMatchAutonomy: vi.fn(), revokeLearning: vi.fn(), requestCommand: vi.fn(), confirmProfile: vi.fn(), requestRun: vi.fn(), dispose: vi.fn() }));
+  listAgents: vi.fn(), getSettings: vi.fn(), listRuns: vi.fn(), listTasks: vi.fn(), listSessions: vi.fn(), getProfile: vi.fn(), listAnswers: vi.fn(), listQuestions: vi.fn(), listBoards: vi.fn(), listLearning: vi.fn(), recordMatchFeedback: vi.fn(), answerMatchQuestion: vi.fn(), reportManualApplication: vi.fn(), grantMatchAutonomy: vi.fn(), revokeLearning: vi.fn(), requestCommand: vi.fn(), confirmProfile: vi.fn(), requestRun: vi.fn(), listManualCaptures: vi.fn(), saveManualCapture: vi.fn(), previewManualCapture: vi.fn(), dispose: vi.fn() }));
 vi.mock("../services/cloud", () => ({ getCloudState: () => ({ user: mocks.user }), subscribeCloud: (fn: (value: { user: { id: string } | null }) => void) => { mocks.listeners.add(fn); fn({ user: mocks.user }); return () => mocks.listeners.delete(fn); },
   getSupabaseClient: async () => ({ auth: { getSession: async () => ({ data: { session: { user: mocks.user, access_token: "synthetic-token" } }, error: null }) },
     rpc: (_name: string, request: unknown) => ({ setHeader: () => ({ abortSignal: () => mocks.backend(request) }) }) }) }));
@@ -42,6 +42,7 @@ beforeEach(() => {
   mocks.listAnswers.mockResolvedValue({ answers: [], revision: 0 }); mocks.listQuestions.mockResolvedValue([]); mocks.listBoards.mockResolvedValue([]); mocks.listLearning.mockResolvedValue(empty());
   mocks.recordMatchFeedback.mockResolvedValue({ ok: true }); mocks.answerMatchQuestion.mockResolvedValue({ ok: true }); mocks.reportManualApplication.mockResolvedValue({ ok: true }); mocks.grantMatchAutonomy.mockResolvedValue({ ok: true }); mocks.revokeLearning.mockResolvedValue({ ok: true });
   mocks.requestCommand.mockResolvedValue({ id: runId, bindingId, type: "open_manual", status: "queued", reason: null, createdAt: now });
+  mocks.listManualCaptures.mockResolvedValue([]); mocks.saveManualCapture.mockResolvedValue(null); mocks.previewManualCapture.mockResolvedValue(null);
 });
 afterEach(cleanup);
 describe("manual queue and preference learning", () => {

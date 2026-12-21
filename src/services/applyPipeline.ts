@@ -5,6 +5,7 @@ import { extractContacts } from "./autoApply";
 import { importExactPosting } from "./importJob";
 import { isStoredSubmissionReceipt } from "../../scripts/apply-adapters-lib.js";
 import { parseGreenhousePostingUrl } from "../../supabase/functions/_shared/greenhousePostingUrl";
+import { parseManualCaptureUrl, type ManualCapturePortal } from "../../supabase/functions/_shared/manualCaptureUrl";
 
 export interface ExactPostingPreview {
   id: string; version: number; bindingId: string; job: PipelineJob;
@@ -13,6 +14,18 @@ export interface ExactPostingPreview {
   profileRevision: number | null; settingsRevision: number | null; answersRevision: number | null;
   maxAgeDays: number | null;
   autoAllowed: boolean; needsExactSwitch: boolean; reviewPolicy: "scoped" | "manual_only";
+  provenance: "user_provided" | "provider_verified";
+}
+export interface ManualCapture {
+  id: string; portal: ManualCapturePortal; jobUrl: string;
+  title: string; company: string; location: string; country: string | null;
+  description: string; postedAt: string | null; remote: boolean; version: number;
+  savedAt: string; updatedAt: string;
+}
+export interface ManualCaptureInput {
+  url: string; title: string; company: string;
+  location?: string; country?: string; description?: string;
+  postedAt?: string | null; remote?: boolean;
 }
 
 export type ShortlistState = ExactPostingPreview["state"];
@@ -382,6 +395,8 @@ export function createPipelineClient(userId: string) {
       if (learningAction && /(?:factual|match)_veto|manual_only|core_gap|missing_core/.test(message)) fail("Factual requirements still block this action. Preferences and question answers cannot override verified skill or safety gaps.");
       if (/not[ _]entitled|entitlement_required/.test(message)) fail("Auto-apply access is required to start or change the pipeline. You can still cancel runs and revoke answers.");
       if (name === "feed.review.save" && code === "22023") fail("Paste the direct HTTPS link to one LinkedIn or Naukri posting, not a search page.");
+      if (name === "manual.save" && code === "22023") fail("Paste the direct HTTPS link to one LinkedIn or Naukri posting, with a title and employer.");
+      if (name.startsWith("manual.") && /unsupported[ _]action|unknown[ _]action/.test(message)) fail("Private manual captures are unavailable. No application was requested.");
       if (name.startsWith("feed.") && /unsupported[ _]action|unknown[ _]action/.test(message)) fail("Verified job discovery is unavailable. No application was requested.");
       if (name.startsWith("exact.") && /unsupported action|unknown action/.test(message)) fail("Exact posting runs are unavailable. No application was requested.");
       if (/resolve outstanding broad work/.test(message)) fail("Cancel or finish the existing broad run in Task timeline before switching this computer.");
@@ -471,6 +486,24 @@ export function createPipelineClient(userId: string) {
     const groups = (value: unknown) => Array.isArray(value) && value.length <= 200 ? value.map(group => strings(group, 100)) : fail();
     const revision = (value: unknown) => value === null ? null : integer(value, 1);
     const job = jobRow(row.job), posting = parseGreenhousePostingUrl(job.jobUrl);
+    const manual = parseManualCaptureUrl(job.jobUrl);
+    if (manual) {
+      /* A gated capture is owner-provided and manual-only. The server must
+         echo the same canonical link, a manual-only policy, and no auto path. */
+      const autoAllowed = bool(row.autoAllowed);
+      if (row.reviewPolicy !== "manual_only" || autoAllowed || row.provenance !== "user_provided" || job.source !== "manual_capture" || job.externalId !== manual.externalId) {
+        return fail("Manual capture review-only verification is unavailable. Open the original posting manually; nothing was queued.");
+      }
+      return {
+        id: postingId, bindingId: selected, version: integer(row.version, 1), job,
+        state: oneOf(row.state, ["shortlist", "needs_review", "rejected"] as const),
+        score: row.score === null ? null : integer(row.score, 0, 100), reason: row.reason === null ? null : text(row.reason, 200),
+        matched: groups(row.matched), missing: groups(row.missing), profileRevision: revision(row.profileRevision),
+        settingsRevision: revision(row.settingsRevision), answersRevision: row.answersRevision === null ? null : integer(row.answersRevision),
+        maxAgeDays: row.maxAgeDays === undefined || row.maxAgeDays === null ? null : integer(row.maxAgeDays, 1, 90),
+        autoAllowed: false, reviewPolicy: "manual_only", needsExactSwitch: bool(row.needsExactSwitch), provenance: "user_provided"
+      };
+    }
     if (!posting || posting.url !== job.jobUrl) return fail("A verified canonical Greenhouse posting is required. Preview it again.");
     const autoAllowed = bool(row.autoAllowed);
     if (posting.region === "eu" && (row.reviewPolicy !== "manual_only" || autoAllowed || job.source !== "greenhouse" || job.externalId !== posting.externalId)) {
@@ -485,7 +518,8 @@ export function createPipelineClient(userId: string) {
       matched: groups(row.matched), missing: groups(row.missing), profileRevision: revision(row.profileRevision),
       settingsRevision: revision(row.settingsRevision), answersRevision: row.answersRevision === null ? null : integer(row.answersRevision),
       maxAgeDays: row.maxAgeDays === undefined || row.maxAgeDays === null ? null : integer(row.maxAgeDays, 1, 90),
-      autoAllowed, reviewPolicy, needsExactSwitch: bool(row.needsExactSwitch)
+      autoAllowed, reviewPolicy, needsExactSwitch: bool(row.needsExactSwitch),
+      provenance: row.provenance === "user_provided" ? "user_provided" : "provider_verified"
     };
   }
   async function importExactJob(url: string, bindingId: string) {
@@ -509,6 +543,22 @@ export function createPipelineClient(userId: string) {
     if ((await action("exact.switch", { bindingId: id(bindingId), confirm: true })).exactOnly !== true) return fail();
   }
   async function queueExactPosting(post: ExactPostingPreview, mode: "review" | "auto", approvalId: string) {
+    const manual = parseManualCaptureUrl(post.job.jobUrl);
+    if (manual) {
+      /* Gated captures are manual-review-only; never allow auto even if a
+         caller mutates the preview object before submitting. */
+      if (post.reviewPolicy !== "manual_only" || post.provenance !== "user_provided" || post.state !== "shortlist" || post.needsExactSwitch || mode !== "review") {
+        return fail("That posting is not eligible for the chosen mode. Preview it again.");
+      }
+      const result = await action("exact.queue", {
+        postingId: id(post.id), version: integer(post.version, 1), bindingId: id(post.bindingId), mode: "review",
+        profileRevision: integer(post.profileRevision, 1), settingsRevision: integer(post.settingsRevision, 1), answersRevision: integer(post.answersRevision),
+        approvalId: id(approvalId), confirm: true
+      });
+      const run = runRow(result.run, userId);
+      if (object(result.run).scope !== "exact" || run.bindingId !== post.bindingId || run.mode !== "review" || run.taskCount !== 1 || run.candidateCount !== 1) return fail();
+      return run;
+    }
     const target = parseGreenhousePostingUrl(post.job.jobUrl);
     if (!target || target.url !== post.job.jobUrl || (target.region === "eu" && post.reviewPolicy !== "manual_only") || post.state !== "shortlist" || post.needsExactSwitch
       || (mode === "auto" && (target.region !== "us" || post.reviewPolicy === "manual_only" || !post.autoAllowed))) return fail("That posting is not eligible for the chosen mode. Preview it again.");
@@ -520,6 +570,58 @@ export function createPipelineClient(userId: string) {
     const run = runRow(result.run, userId);
     if (object(result.run).scope !== "exact" || run.bindingId !== post.bindingId || run.mode !== mode || run.taskCount !== 1 || run.candidateCount !== 1) return fail();
     return run;
+  }
+  function manualCaptureRow(raw: unknown): ManualCapture {
+    const row = object(raw); owner(row, userId);
+    const portal = oneOf(row.portal, ["linkedin", "naukri"] as const);
+    const jobUrl = publicUrl(row.jobUrl), url = new URL(jobUrl);
+    if (![`${portal}.com`, `www.${portal}.com`].includes(url.hostname) || url.port || url.search || url.hash) return fail();
+    return {
+      id: id(row.id), portal, jobUrl, title: text(row.title, 500, 1), company: text(row.company, 500, 1),
+      location: text(row.location, 500), country: row.country === null || row.country === undefined ? null : text(row.country, 100, 1),
+      description: text(row.description, 50000), postedAt: row.postedAt === null || row.postedAt === undefined ? null : date(row.postedAt),
+      remote: bool(row.remote), version: integer(row.version, 1), savedAt: date(row.savedAt), updatedAt: date(row.updatedAt)
+    };
+  }
+  async function listManualCaptures() {
+    return rows((await action("manual.list")).captures, manualCaptureRow, userId);
+  }
+  async function saveManualCapture(input: ManualCaptureInput) {
+    const target = parseManualCaptureUrl(input.url.trim());
+    if (!target) return fail("Paste the direct HTTPS link to one LinkedIn or Naukri posting, not a search page.");
+    const args: Record<string, unknown> = {
+      url: target.url, title: text(input.title.trim(), 500, 1), company: text(input.company.trim(), 500, 1),
+      confirm: true
+    };
+    if (input.location?.trim()) args.location = text(input.location.trim(), 500, 1);
+    if (input.country?.trim()) args.country = text(input.country.trim(), 100, 1);
+    if (input.description?.trim()) args.description = text(input.description.trim(), 50000, 1);
+    if (input.postedAt) {
+      const posted = date(input.postedAt);
+      args.postedAt = posted;
+    }
+    if (input.remote !== undefined) args.remote = bool(input.remote);
+    return manualCaptureRow((await action("manual.save", args)).capture);
+  }
+  async function previewManualCapture(captureId: string, bindingId: string): Promise<ExactPostingPreview> {
+    const selected = id(bindingId);
+    const row = await action("manual.preview", { captureId: id(captureId), bindingId: selected });
+    if (row.bindingId !== selected) return fail("The posting or computer changed. Preview it again before approval.");
+    const groups = (value: unknown) => Array.isArray(value) && value.length <= 200 ? value.map(group => strings(group, 100)) : fail();
+    const revision = (value: unknown) => value === null ? null : integer(value, 1);
+    const job = jobRow(row.job), manual = parseManualCaptureUrl(job.jobUrl);
+    if (!manual || row.reviewPolicy !== "manual_only" || row.autoAllowed !== false || row.provenance !== "user_provided" || job.source !== "manual_capture") {
+      return fail("Manual capture review-only verification is unavailable. Open the original posting manually; nothing was queued.");
+    }
+    return {
+      id: id(row.id), bindingId: selected, version: integer(row.version, 1), job,
+      state: oneOf(row.state, ["shortlist", "needs_review", "rejected"] as const),
+      score: row.score === null ? null : integer(row.score, 0, 100), reason: row.reason === null ? null : text(row.reason, 200),
+      matched: groups(row.matched), missing: groups(row.missing), profileRevision: revision(row.profileRevision),
+      settingsRevision: revision(row.settingsRevision), answersRevision: row.answersRevision === null ? null : integer(row.answersRevision),
+      maxAgeDays: row.maxAgeDays === undefined || row.maxAgeDays === null ? null : integer(row.maxAgeDays, 1, 90),
+      autoAllowed: false, reviewPolicy: "manual_only", needsExactSwitch: bool(row.needsExactSwitch), provenance: "user_provided"
+    };
   }
   async function listVerifiedShortlist(): Promise<VerifiedJobShortlist> {
     const result = await action("feed.shortlist");
@@ -644,6 +746,6 @@ export function createPipelineClient(userId: string) {
   return { dispose, check, importDraft, getProfile, confirmProfile, getSettings, putSettings, listAnswers, revokeAnswer,
     listQuestions, answerQuestion, listBoards, addBoard, requestRun, importExactJob, previewExactPosting, switchToExactOnly, queueExactPosting, listRuns, cancelRun, listTasks, listAgents, listSessions, requestCommand,
     listLearning, recordMatchFeedback, answerMatchQuestion, reportManualApplication, revokeLearning, grantMatchAutonomy,
-    listVerifiedShortlist, listSavedReviewPostings, saveReviewPosting };
+    listVerifiedShortlist, listSavedReviewPostings, saveReviewPosting, listManualCaptures, saveManualCapture, previewManualCapture };
 }
 export type PipelineClient = ReturnType<typeof createPipelineClient>;

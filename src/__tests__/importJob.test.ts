@@ -48,6 +48,15 @@ describe("exact-only Greenhouse routes", () => {
     expect(postingCapabilityLabel("rss", "https://boards.greenhouse.io/example/jobs/42")).toContain("No exact approval");
     expect(postingCapabilityLabel("imported:naukri", "https://www.naukri.com/job/abc")).toContain("Manual review on original site");
   });
+  it("never fetches a direct Naukri or LinkedIn posting through the generic import path", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls++; return new Response("should not be requested"); };
+    for (const url of ["https://www.linkedin.com/jobs/view/1234567890", "https://www.naukri.com/job-listings-software-engineer-1234567890"]) {
+      expect(await importFromUrl(url, fetcher)).toMatchObject({ ok: false, reason: "blocked", manualCapture: true });
+      expect(await importFromUrlWithFallback(url, { fetcher })).toMatchObject({ ok: false, reason: "blocked", manualCapture: true });
+    }
+    expect(calls).toBe(0);
+  });
 });
 
 describe("platformFromUrl", () => {
