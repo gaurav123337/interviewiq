@@ -8,6 +8,7 @@ import { toast } from "../../toast";
 import { btnGhost, btnPrimary, btnSm, Chip, Modal } from "../ui";
 import { importFromUrlWithFallback, sourceLabel, splitJobUrls, type ImportListOutcome } from "../../services/importJob";
 import { needsGreenhouseExactReview, parseGreenhousePostingUrl } from "../../../supabase/functions/_shared/greenhousePostingUrl";
+import { parseManualCaptureUrl } from "../../../supabase/functions/_shared/manualCaptureUrl";
 import { addImportedJob, listJobs } from "../../services/jobs";
 import { decodeHtml } from "../../util";
 
@@ -22,18 +23,21 @@ interface Props {
   onImported: (jobs: JobPosting[]) => void;
   onApplyQueue: (jobs: JobPosting[]) => void;
   onReviewExact?: (url: string) => void;
+  onReviewManual?: (url: string) => void;
 }
 
-export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact }: Props) {
+export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact, onReviewManual }: Props) {
   const [url, setUrl] = useState("");
   const [results, setResults] = useState<{ url: string; job: JobPosting | null; error: string | null }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = url.trim();
   const exactShortcut = !!onReviewExact && splitJobUrls(input).length === 1 && needsGreenhouseExactReview(input) && !!parseGreenhousePostingUrl(input, true);
+  const manualShortcut = !!onReviewManual && splitJobUrls(input).length === 1 && !!parseManualCaptureUrl(input);
 
   const preview = async () => {
     if (exactShortcut && onReviewExact) { onReviewExact(input); onClose(); return; }
+    if (manualShortcut && onReviewManual) { onReviewManual(input); onClose(); return; }
     const urls = splitJobUrls(url);
     if (!urls.length) { setError("Paste at least one job link — one per line."); return; }
     setBusy(true);
@@ -88,7 +92,7 @@ export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact }
           spellCheck={false}
         />
         <button className={btnPrimary + btnSm} onClick={() => void preview()} disabled={busy || !url.trim()}>
-          {busy ? "\u23F3 Reading\u2026" : exactShortcut ? "Review this exact posting" : "\uD83D\uDD0D Preview"}
+          {busy ? "\u23F3 Reading\u2026" : exactShortcut ? "Review this exact posting" : manualShortcut ? "Save as private capture" : "\uD83D\uDD0D Preview"}
         </button>
       </div>
       <button
@@ -100,6 +104,11 @@ export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact }
       </button>
 
       {busy && <p className="mt-3 text-[12px] text-mut">{"\u23F3"} Reading postings{"\u2026"} (public fetch, rate-limited per site)</p>}
+      {manualShortcut && !busy && (
+        <p className="mt-2 text-[12px] text-fnt">
+          This is a direct LinkedIn or Naukri posting link. InterviewIQ will not fetch it; use <b>Save as private capture</b> to enter the details yourself in Application setup. It stays private, user-provided and unverified, and is never queued or submitted automatically.
+        </p>
+      )}
 
       {error && !busy && (
         <div className="mt-3 rounded-xl border border-warn/30 bg-warn/10 p-3.5">

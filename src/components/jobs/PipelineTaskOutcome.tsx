@@ -1,4 +1,5 @@
 import { needsGreenhouseExactReview } from "../../../supabase/functions/_shared/greenhousePostingUrl";
+import { parseManualCaptureUrl } from "../../../supabase/functions/_shared/manualCaptureUrl";
 import { manualReceiptsForTask, type PipelineManualReceipt, type PipelineRun, type PipelineTask, type PipelineTaskStatus } from "../../services/applyPipeline";
 
 const LABELS: Record<PipelineTaskStatus, string> = {
@@ -33,7 +34,9 @@ export function describeTaskOutcome(task: PipelineTask, run: PipelineRun | undef
     label = "Submission permission revoked"; next = "This posting cannot submit automatically. Review it manually or leave it stopped.";
   } else if (task.status === "waiting_review" && exact && run.mode === "review" && reason === "Manual review only; nothing was submitted.") {
     label = "Ready for manual review";
-    next = needsGreenhouseExactReview(task.job.jobUrl) ? "Open the original posting yourself, or request a link handoff on a compatible online computer. No application or receipt is recorded by opening it."
+    next = parseManualCaptureUrl(task.job.jobUrl)
+      ? "User-provided capture · unverified. Open the original posting yourself to apply. Nothing is filled or submitted from InterviewIQ, and no local-agent handoff is available for this capture."
+      : needsGreenhouseExactReview(task.job.jobUrl) ? "Open the original posting yourself, or request a link handoff on a compatible online computer. No application or receipt is recorded by opening it."
       : "Use ‘Open exact job on local agent’ in the manual queue. Opening the posting does not fill or submit it.";
   } else if (exact && (task.status === "queued" || task.status === "in_progress") && !readiness?.ready) {
     label = readiness?.online ? "Waiting for computer readiness" : "Waiting for computer";

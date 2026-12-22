@@ -13,7 +13,7 @@ const preview: ExactPostingPreview = {
     location: "Bengaluru", country: "IN", postedAt, source: "greenhouse", externalId: "5036466101" },
   state: "rejected", score: null, reason: "posting_age_unknown_or_stale", matched: [["react"]], missing: [],
   profileRevision: 1, settingsRevision: 4, answersRevision: 1, maxAgeDays: 30,
-  autoAllowed: false, needsExactSwitch: false, reviewPolicy: "manual_only",
+  autoAllowed: false, needsExactSwitch: false, reviewPolicy: "manual_only", provenance: "provider_verified",
 };
 
 function renderPreview(value: ExactPostingPreview) {

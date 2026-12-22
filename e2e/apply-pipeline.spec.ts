@@ -683,3 +683,70 @@ test("detects a real local companion without changing account pairing @integrati
   await expect(panel.getByRole("button", { name: "Run my pipeline", exact: true })).toHaveCount(0);
   expect(calls(backend, "run.request")).toEqual([]);
  });
+
+test("private manual capture for Naukri or LinkedIn stays unverified and queues only on explicit review @integration @simulated", async ({ page, backend }) => {
+  backend.persona = "addon"; seedSetup(backend);
+  const linkedin = "https://www.linkedin.com/jobs/view/1234567890";
+  const captureId = "60000000-0000-4000-8000-000000000001", postingId = "50000000-0000-4000-8000-000000000009";
+  const now = new Date().toISOString();
+  const job = { jobUrl: linkedin, title: "Frontend Engineer", company: "Acme", description: "TypeScript required.", skills: ["typescript"], location: "Bengaluru", country: "IN", source: "manual_capture", externalId: "1234567890", portal: "linkedin" };
+  const saved: { id: string; portal: string; jobUrl: string; title: string; company: string; location: string; country: string; description: string; postedAt: string | null; remote: boolean; version: number; savedAt: string; updatedAt: string } = {
+    id: captureId, portal: "linkedin", jobUrl: linkedin, title: job.title, company: job.company, location: "Bengaluru", country: "IN", description: job.description, postedAt: null, remote: false, version: 1, savedAt: now, updatedAt: now };
+  let exactOnly = false, captures = [saved], previews = 0, queued: unknown[] = [], imports = 0;
+  await page.route("**/functions/v1/import-job", async route => { imports++; return route.fulfill({ json: { ok: false, manualCapture: true, error: "not fetched" }, status: 422 }); });
+  await page.route("**/rest/v1/rpc/my_apply_pipeline_action", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { p_action, p_args } = route.request().postDataJSON();
+    if (p_action === "manual.list") return route.fulfill({ json: { captures } });
+    if (p_action === "manual.save") {
+      expect(p_args).toEqual({ url: linkedin, title: "Frontend Engineer", company: "Acme", confirm: true, location: "Bengaluru", country: "IN", description: "TypeScript required.", remote: false });
+      return route.fulfill({ json: { capture: saved } });
+    }
+    if (p_action === "exact.switch") {
+      expect(p_args).toEqual({ bindingId: AGENT_A, confirm: true }); exactOnly = true; backend.pipelineAgents[0].exact_only = true;
+      return route.fulfill({ json: { exactOnly: true } });
+    }
+    if (p_action === "manual.preview") {
+      expect(p_args).toEqual({ captureId, bindingId: AGENT_A }); previews++;
+      return route.fulfill({ json: { id: postingId, version: 1, bindingId: AGENT_A, job, state: "shortlist", score: 100, reason: null, matched: [["typescript"]], missing: [],
+        profileRevision: 1, settingsRevision: 1, answersRevision: 1, maxAgeDays: 14, autoAllowed: false, needsExactSwitch: !exactOnly, reviewPolicy: "manual_only", provenance: "user_provided" } });
+    }
+    if (p_action === "exact.queue") {
+      queued.push(p_args);
+      const run = { id: RUN_B, binding_id: AGENT_A, scope: "exact", mode: "review", status: "queued", profile_revision: 1, settings_revision: 1,
+        answers_revision: 1, candidate_count: 1, task_count: 1, created_at: now, started_at: null, finished_at: null };
+      backend.pipelineRuns.unshift({ ...run, user_id: USER_A });
+      backend.pipelineTasks.unshift({ user_id: USER_A, id: TASK_B, run_id: RUN_B, target_binding_id: AGENT_A, job, status: "waiting_review",
+        profile_revision: 1, settings_revision: 1, answers_revision: 1, score: 100, reason: "Manual review only; nothing was submitted." });
+      return route.fulfill({ json: { run } });
+    }
+    return route.fallback();
+  });
+  await signIn(page); const panel = await openPipeline(page);
+  const manual = panel.getByRole("region", { name: "Private manual capture for Naukri or LinkedIn", exact: true });
+  await expect(manual.getByText("Frontend Engineer · Acme · Bengaluru", { exact: true })).toBeVisible();
+  await expect(manual.getByText("User-provided · unverified").first()).toBeVisible();
+  await expect(manual.getByRole("link", { name: "View original posting" })).toHaveAttribute("href", linkedin);
+  await manual.getByRole("button", { name: "Preview match", exact: true }).click();
+  await expect(panel.getByText(/User-provided LinkedIn capture · unverified/)).toBeVisible();
+  await expect(panel.getByText(/Nothing was fetched from the portal/)).toBeVisible();
+  await expect(panel.getByText(/Confirmed skill match: 100%/)).toBeVisible();
+  // Before the exact-only switch there is no approval control, only the switch prompt.
+  await expect(panel.getByRole("button", { name: "Queue this posting", exact: true })).toHaveCount(0);
+  expect(previews).toBe(1); expect(queued).toHaveLength(0);
+  await panel.getByLabel("Only process postings I approve individually on this computer.").check();
+  await panel.getByRole("button", { name: "Switch this computer to exact postings only", exact: true }).click();
+  await expect(panel.getByText(/This computer now accepts exact postings only/)).toBeVisible();
+  await expect(panel.getByRole("radio", { name: "Auto-submit this posting", exact: true })).toBeDisabled();
+  await expect(panel.getByRole("radio", { name: "Review only", exact: true })).toBeChecked();
+  const queue = panel.getByRole("button", { name: "Queue this posting", exact: true });
+  await expect(queue).toBeDisabled();
+  await panel.getByLabel("I approve this exact posting for manual review only.").check();
+  await queue.click();
+  await expect(panel.getByText("One manual capture is ready for manual review. Nothing was submitted.")).toBeVisible();
+  expect(queued).toEqual([{ postingId, version: 1, bindingId: AGENT_A, profileRevision: 1, settingsRevision: 1, answersRevision: 1, mode: "review", approvalId: expect.any(String), confirm: true }]);
+  await expect(panel.getByRole("region", { name: "Pipeline task timeline" })).toContainText("Ready for manual review");
+  expect(imports).toBe(0);
+  expect(calls(backend, "run.request")).toHaveLength(0);
+  expect(calls(backend, "commands.request")).toHaveLength(0);
+});

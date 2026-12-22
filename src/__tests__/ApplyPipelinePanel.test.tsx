@@ -5,7 +5,7 @@ import type { PipelineAgent, PipelineAnswer, PipelineClient, PipelineProfile, Pi
 const state = vi.hoisted(() => ({
   user: { id: "account-a" } as { id: string } | null,
   listeners: new Set<(value: { user: { id: string } | null }) => void>(),
-  getProfile: vi.fn(), confirmProfile: vi.fn(), getSettings: vi.fn(), putSettings: vi.fn(), listAgents: vi.fn(), listRuns: vi.fn(), listTasks: vi.fn(), listSessions: vi.fn(), listAnswers: vi.fn(), listQuestions: vi.fn(), listBoards: vi.fn(), listLearning: vi.fn(), requestRun: vi.fn(), cancelRun: vi.fn(), answerQuestion: vi.fn(), revokeAnswer: vi.fn(), requestCommand: vi.fn(), importDraft: vi.fn(), addBoard: vi.fn(), dispose: vi.fn(), clients: [] as { live: boolean; userId: string }[],
+  getProfile: vi.fn(), confirmProfile: vi.fn(), getSettings: vi.fn(), putSettings: vi.fn(), listAgents: vi.fn(), listRuns: vi.fn(), listTasks: vi.fn(), listSessions: vi.fn(), listAnswers: vi.fn(), listQuestions: vi.fn(), listBoards: vi.fn(), listLearning: vi.fn(), requestRun: vi.fn(), cancelRun: vi.fn(), answerQuestion: vi.fn(), revokeAnswer: vi.fn(), requestCommand: vi.fn(), importDraft: vi.fn(), addBoard: vi.fn(), listManualCaptures: vi.fn(), saveManualCapture: vi.fn(), previewManualCapture: vi.fn(), dispose: vi.fn(), clients: [] as { live: boolean; userId: string }[],
 }));
 vi.mock("../services/cloud", () => ({
   getCloudState: () => ({ user: state.user }),
@@ -74,6 +74,7 @@ beforeEach(() => {
   state.requestCommand.mockImplementation(async (bindingId, type) => ({ id: "60000000-0000-4000-8000-000000000001", bindingId, type, status: "queued", reason: null, createdAt: now }));
   state.importDraft.mockResolvedValue({ values: { name: "Unverified Imported User", email: "draft@example.invalid", skills: ["typescript"] }, resumeText: "Unverified own saved draft resume" });
   state.addBoard.mockResolvedValue({});
+  state.listManualCaptures.mockResolvedValue([]); state.saveManualCapture.mockResolvedValue(null); state.previewManualCapture.mockResolvedValue(null);
 });
 afterEach(cleanup);
 

@@ -128,4 +128,8 @@ execute(database, `select public.test_apply_pipeline_assert((select count(*) fro
   and (select count(*) from public.apply_tasks where user_id='4a111111-1111-4111-8111-111111111111' and job->>'externalId'='44')=1
   and (select count(*) from public.apply_runs where user_id='4a111111-1111-4111-8111-111111111111')=3,'concurrent exact approval commits only one run and task');`);
 for (const suite of ["verified-job-shortlist", "verified-job-review"]) execute(database, read(`tests/${suite}.sql`));
+const manualGated = read("migrations/20261220090000_manual_gated_review.sql");
+execute(database, manualGated);
+execute(database, manualGated);
+execute(database, read("tests/manual-gated-review.sql"));
 console.log(`Verified match learning, companion setup, exact posting, feed freshness/shortlist and EU manual-only upgrade, handoff and replay passed in ${database}; retained for inspection.`);

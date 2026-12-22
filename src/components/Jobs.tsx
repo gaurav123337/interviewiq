@@ -130,6 +130,7 @@ export function Jobs() {
     if (!canUsePipeline || getCloudState().user?.id !== accountId) return;
     setPostingSelection(previous => ({ accountKey, requestId: (previous?.requestId ?? 0) + 1, url }));
   }
+  function selectManualCapture(url: string) { selectExactPosting(url); }
   useEffect(() => subscribeEntitlement(() => setAutoApplyEntitled(!!getCloudState().user && serverAutoApply())), []);
   useEffect(() => subscribeAdmin(s => setIsAdmin(s.isAdmin)), []);
   useEffect(() => {
@@ -641,6 +642,7 @@ export function Jobs() {
       {importOpen && (
         <ImportModal key={accountKey}
           onReviewExact={canUsePipeline ? selectExactPosting : undefined}
+          onReviewManual={canUsePipeline ? selectManualCapture : undefined}
           onClose={() => setImportOpen(false)}
           onImported={setJobs}
           onApplyQueue={setApplyQueue}

@@ -10,8 +10,10 @@ import { PipelineSettingsForm } from "./PipelineSettingsForm";
 import { PipelineQuestionCard } from "./PipelineQuestionCard";
 import { PipelineMatchLearningCard } from "./PipelineMatchLearningCard";
 import { PipelineExactPosting } from "./PipelineExactPosting";
+import { PipelineManualCapture } from "./PipelineManualCapture";
 import { describeTaskOutcome, PipelineTaskOutcome } from "./PipelineTaskOutcome";
 import { needsGreenhouseExactReview } from "../../../supabase/functions/_shared/greenhousePostingUrl";
+import { parseManualCaptureUrl } from "../../../supabase/functions/_shared/manualCaptureUrl";
 interface Snapshot { agents: PipelineAgent[]; settings: PipelineSettingsRecord; runs: PipelineRun[]; tasks: PipelineTask[]; sessions: PipelineSession[] }
 interface PrivateSnapshot { profile: PipelineProfile | null; answers: PipelineAnswer[]; answersRevision: number; questions: PipelineQuestion[]; boards: PipelineBoard[]; learning: PipelineLearning | null; learningError: string | null }
 interface PostingSelection { url: string; requestId: number }
@@ -300,8 +302,8 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
                 <button type="button" className={btnGhost + btnSm} onClick={() => setEditingSettings(true)}>Edit preferences</button></div>}
           </div>
         </>}
-        {postingSelection && !selectedAgent && canRun && <p className="text-sm text-fnt">Choose a paired computer to preview the selected Greenhouse posting. Nothing was queued.</p>}
-        {privateData && selectedAgent && canRun && <PipelineExactPosting key={`${bindingId}:${postingSelection?.requestId ?? 0}`} initialUrl={postingSelection?.url} agentLabel={selectedAgent.label} busy={busy} canQueue={runnable}
+        {postingSelection && !selectedAgent && canRun && <p className="text-sm text-fnt">Choose a paired computer to preview the selected {parseManualCaptureUrl(postingSelection.url) ? "captured" : "Greenhouse"} posting. Nothing was queued.</p>}
+        {privateData && selectedAgent && canRun && <PipelineExactPosting key={`exact:${bindingId}:${postingSelection && !parseManualCaptureUrl(postingSelection.url) ? postingSelection.requestId : 0}`} initialUrl={postingSelection && !parseManualCaptureUrl(postingSelection.url) ? postingSelection.url : undefined} agentLabel={selectedAgent.label} busy={busy} canQueue={runnable}
           profileRevision={ownProfile?.revision} settingsRevision={snapshot.settings.revision} answersRevision={ownProfile?.answersRevision}
           onImport={url => operation(client => client.importExactJob(url, bindingId), () => "Exact posting saved for preview. Nothing was queued.")}
           onSwitch={post => operation(async client => {
@@ -311,6 +313,18 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
           onQueue={(post, mode, approvalId) => operation(client => client.queueExactPosting(post, mode, approvalId), () => mode === "review"
             ? "One exact posting is ready for manual review. Nothing was submitted."
             : "One exact posting was queued for automatic submission. Check Task timeline for confirmation.", false, run => { detailedRun.current = run.id; setApprovedRunId(run.id); })}
+        />}
+        {privateData && selectedAgent && canRun && <PipelineManualCapture key={`manual:${bindingId}:${postingSelection && parseManualCaptureUrl(postingSelection.url) ? postingSelection.requestId : 0}`} userId={userId} bindingId={bindingId} agentLabel={selectedAgent.label} busy={busy} canQueue={runnable}
+          profileRevision={ownProfile?.revision} settingsRevision={snapshot.settings.revision} answersRevision={ownProfile?.answersRevision}
+          initialUrl={postingSelection && parseManualCaptureUrl(postingSelection.url) ? postingSelection.url : undefined}
+          onList={() => { const client = api.current; if (!client) return Promise.resolve([]); return client.listManualCaptures(); }}
+          onSave={input => operation(client => client.saveManualCapture(input), () => "Private capture saved. Nothing was queued or submitted.")}
+          onPreview={captureId => operation(client => client.previewManualCapture(captureId, bindingId), () => "Private capture previewed. Nothing was queued.")}
+          onSwitch={captureId => operation(async client => {
+            await client.switchToExactOnly(bindingId);
+            return client.previewManualCapture(captureId, bindingId);
+          }, () => "This computer now accepts exact postings only. Nothing was queued.")}
+          onQueue={(post, mode, approvalId) => operation(client => client.queueExactPosting(post, mode, approvalId), () => "One manual capture is ready for manual review. Nothing was submitted.", false, run => { detailedRun.current = run.id; setApprovedRunId(run.id); })}
         />}
         <div className="flex flex-wrap items-end gap-2 rounded-lg border border-line/10 p-3">
           {!selectedAgent?.exactOnly && <>
@@ -360,6 +374,7 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
               onGrant={async input => { await operation(client => client.grantMatchAutonomy(input), () => "Scoped autonomy granted after server checks, bound to this similarity, portal, revisions and expiry. Pipeline settings were not enabled; factual safety checks still apply."); }}
               onOpen={async () => {
                 const eu = needsGreenhouseExactReview(task.job.jobUrl);
+                if (parseManualCaptureUrl(task.job.jobUrl)) { setMessage("Use the original posting link. A private manual capture has no local-agent handoff."); return; }
                 if (eu && !euHandoff(task)) { setMessage("Use the original posting link; a current compatible computer is required for handoff."); return; }
                 const result = await operation(client => client.requestCommand(bindingId, "open_manual", { taskId: task.id }), () => eu
                   ? "Manual link handoff requested. No application was sent and no receipt was recorded."

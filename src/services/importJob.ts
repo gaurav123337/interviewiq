@@ -8,6 +8,7 @@
 
 import type { JobPosting } from "../types";
 import { needsGreenhouseExactReview, parseGreenhousePostingUrl } from "../../supabase/functions/_shared/greenhousePostingUrl";
+import { parseManualCaptureUrl } from "../../supabase/functions/_shared/manualCaptureUrl";
 import { extractSkillNames } from "./resume";
 /* the pure extraction/robots helpers are shared with the import-job edge
    function — one tested copy, exercised by this client suite */
@@ -249,9 +250,13 @@ export type ImportListOutcome =
 /** Fetch a public posting page (direct, browser-side). CORS-blocked
     sites fail gracefully — the edge function path handles those. */
 const exactReviewRequired = { ok: false, reason: "blocked", message: "Use Jobs → Application setup → Review one exact posting for this Greenhouse link. No page was fetched or queued." } as const;
+const manualCaptureRequired = (portal: "linkedin" | "naukri") => ({ ok: false, reason: "blocked", manualCapture: true as const,
+  message: `InterviewIQ does not fetch ${portal === "naukri" ? "Naukri" : "LinkedIn"} postings. Use Jobs → Application setup → Private manual capture for Naukri or LinkedIn to enter the details yourself. No page was fetched or queued.` } as const);
 
 export async function importFromUrl(rawUrl: string, fetcher: (u: string) => Promise<Response> = (u) => fetch(u, { credentials: "omit", redirect: "error" })): Promise<ImportOutcome> {
   if (needsGreenhouseExactReview(rawUrl)) return exactReviewRequired;
+  const gated = parseManualCaptureUrl(rawUrl);
+  if (gated) return manualCaptureRequired(gated.portal);
   const platform = platformFromUrl(rawUrl);
   if (!platform) return { ok: false, reason: "invalid-url", message: "Enter a valid job URL (https://…)" };
   let allows = true;
@@ -300,6 +305,8 @@ export async function importFromUrl(rawUrl: string, fetcher: (u: string) => Prom
     Works without sign-in by using the Supabase anon key. */
 export async function importFromUrlWithFallback(rawUrl: string, ctx: { supabaseUrl?: string; token?: string; anonKey?: string; fetcher?: (u: string) => Promise<Response> } = {}): Promise<ImportListOutcome> {
   if (needsGreenhouseExactReview(rawUrl)) return exactReviewRequired;
+  const gated = parseManualCaptureUrl(rawUrl);
+  if (gated) return manualCaptureRequired(gated.portal);
   const platform = platformFromUrl(rawUrl);
   if (!platform) return { ok: false, reason: "invalid-url", message: "Enter a valid job URL (https://…)" };
   /* Try the edge function: prefer user token, fall back to anon key */

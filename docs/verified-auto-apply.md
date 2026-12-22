@@ -24,6 +24,16 @@ Only a separate, eligible **Review only** approval creates a task. Use **View ex
 
 Country evidence is conservative: a posting may receive a country only from the provider's explicit field or from an exact board-office match whose parent chain is attested by Greenhouse. Missing, ambiguous or contradictory office data stays unknown; a city name alone is never promoted to a country. A preview or shortlist entry that stops before skill scoring shows **Not scored**, not 0%, and a stale-date preview rejection states the posting age against the saved limit.
 
+## Private manual capture for Naukri and LinkedIn
+
+In **Jobs → Application setup → Private manual capture for Naukri or LinkedIn**, paste one direct `linkedin.com/jobs/view/<id>` or `naukri.com/job-listings-…-<id>` link and enter the details you see on the original site (title and employer are required; location, country, description, date and remote are optional). The capture is private to the account that entered it and is stored in `apply_manual_captures`. InterviewIQ never fetches the gated portal for a capture: `import-job` and the browser import path refuse to read direct Naukri/LinkedIn posting URLs and send you to this form instead. Tracking attributes are stripped from the stored link; no cookies, credentials or session data are used.
+
+Saved captures are labelled **User-provided · unverified** and remain separate from the public feed. **Preview match** materialises the capture into a manual-only exact snapshot and reuses the same matcher and revision checks as every other exact review: missing country, salary or date stays unknown and does not pass a hard filter, and a pre-scoring rejection shows **Not scored**, not 0%. Re-saving the same posting updates the existing capture in place (a material edit bumps its version) and never creates a duplicate capture or task.
+
+Only an explicit **Review only** approval creates a task, and it requires switching the selected computer to exact postings first. A manual capture can never be auto-submitted, leased to the worker, reserved, granted autonomy, or opened through the local-agent handoff; the task timeline shows **Ready for manual review** and the original posting link so you apply yourself. **Add job from a link** routes a direct Naukri/LinkedIn posting URL to the same capture form without fetching it.
+
+**Rollout order:** Apply `20261220090000_manual_gated_review.sql` after `20261216090000_match_explanations.sql`, then deploy `import-job` and the web build. The migration patches the installed dispatchers with guarded anchors and aborts if any anchor is missing, so replay it only against the matching schema. No new companion installer is required.
+
 ## Manual fallback and application preferences
 
 The following commands are for developers and systems without the Windows installer.

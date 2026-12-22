@@ -115,6 +115,7 @@ export class FixtureBackend {
           profileRevision: profile?.revision ?? null, settingsRevision: preferences?.revision ?? null, items: [] });
       } break;
       case "feed.review.list": if (shape([])) return reply({ items: [] }); break;
+      case "manual.list": if (shape([])) return reply({ captures: [] }); break;
       case "profile.get": if (shape([])) return reply({ profile: profile ?? null }); break;
       case "settings.get": if (shape([])) {
         if (!preferences) { preferences = { revision: 1, data: structuredClone(PIPELINE_DEFAULTS), updated_at: now }; this.pipelineSettings.set(this.userId, preferences); }
