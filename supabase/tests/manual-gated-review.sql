@@ -49,7 +49,8 @@ begin
 
   -- Save a private capture; the same link deduplicates in place.
   capture:=pg_temp.browser(owner_id,'manual.save',jsonb_build_object('url',linkedin_url||'?trackingId=secret#anchor','title','Frontend Engineer','company','Acme','location','Bengaluru','country','IN','description','TypeScript required.','postedAt',to_char(now()-interval '2 hours','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'remote',false,'confirm',true))->'capture';
-  perform public.test_apply_pipeline_assert((capture-'id'-'savedAt'-'updatedAt')='{"portal":"linkedin","jobUrl":"https://www.linkedin.com/jobs/view/1234567890","title":"Frontend Engineer","company":"Acme","location":"Bengaluru","country":"IN","description":"TypeScript required.","postedAt":'||to_jsonb((capture->>'postedAt'))||',"salary":null,"remote":false,"version":1}'::jsonb
+  perform public.test_apply_pipeline_assert((capture-'id'-'savedAt'-'updatedAt')=jsonb_build_object('portal','linkedin','jobUrl','https://www.linkedin.com/jobs/view/1234567890',
+    'title','Frontend Engineer','company','Acme','location','Bengaluru','country','IN','description','TypeScript required.','postedAt',(capture->>'postedAt')::timestamptz,'salary',null,'remote',false,'version',1)
     and capture->>'jobUrl'='https://www.linkedin.com/jobs/view/1234567890','LinkedIn capture is canonical, private and stores no tracking attributes');
   capture2:=pg_temp.browser(owner_id,'manual.save',jsonb_build_object('url',linkedin_url||'?utm_source=second','title','Frontend Engineer','company','Acme','location','Bengaluru','country','IN','description','TypeScript required.','postedAt',capture->>'postedAt','remote',false,'confirm',true))->'capture';
   perform public.test_apply_pipeline_assert(capture2->>'id'=capture->>'id' and capture2->>'version'='1','saving the same link again updates in place without a duplicate or version bump');
@@ -61,7 +62,11 @@ begin
   perform public.test_apply_pipeline_assert(pg_temp.browser(other_id,'manual.list','{}')->'captures'='[]'::jsonb,'another owner sees no captures');
   perform public.test_apply_pipeline_denied(format('select pg_temp.browser(%L,''manual.get'',%L)',other_id,jsonb_build_object('captureId',capture->>'id')),array['P0002']);
   perform public.test_apply_pipeline_denied(format('select pg_temp.browser(%L,''manual.preview'',%L)',other_id,jsonb_build_object('captureId',capture->>'id','bindingId',other_device)),array['P0002']);
-  perform public.test_apply_pipeline_denied('select * from public.apply_manual_captures',array['42501']);
+  perform public.test_apply_pipeline_assert((select relrowsecurity from pg_class where oid='public.apply_manual_captures'::regclass)
+    and not has_table_privilege('anon','public.apply_manual_captures','select')
+    and not has_table_privilege('authenticated','public.apply_manual_captures','select')
+    and not has_table_privilege('service_role','public.apply_manual_captures','select'),
+    'private captures are RPC-only and never readable by client roles');
   perform public.test_apply_pipeline_assert(pg_temp.browser(owner_id,'manual.list','{}')->'captures'->0->>'id'=capture->>'id','the owner can read their own capture');
 
   -- Preview reuses the exact matcher with manual-only policy and provenance.
