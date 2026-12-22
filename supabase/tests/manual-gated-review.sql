@@ -84,7 +84,7 @@ begin
   preview:=pg_temp.browser(owner_id,'manual.preview',jsonb_build_object('captureId',listing->>'id','bindingId',device));
   perform public.test_apply_pipeline_assert(preview->>'state'='needs_review' and preview->>'reason'='posting_age_unknown_or_stale' and preview->'score'='null'::jsonb,
     'missing publication date is unknown, reported honestly and stops before scoring');
-  perform public.test_apply_pipeline_assert(preview->>'job'->>'externalId'='1234567890' and preview->>'job'->>'portal'='naukri' and preview->>'job'->>'jobUrl'=naukri_url,
+  perform public.test_apply_pipeline_assert(preview->'job'->>'externalId'='1234567890' and preview->'job'->>'portal'='naukri' and preview->'job'->>'jobUrl'=naukri_url,
     'Naukri capture keeps its canonical ID-bearing URL');
 
   -- Explicit approval: auto is rejected, review needs the exact-only switch, then queues one task.
