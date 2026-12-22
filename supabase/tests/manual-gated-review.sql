@@ -22,6 +22,7 @@ declare result jsonb; begin
 end $$;
 
 do $$
+#variable_conflict use_variable
 declare
   owner_id constant uuid:='9a000000-0000-4000-8000-000000000001';
   other_id constant uuid:='9a000000-0000-4000-8000-000000000002';
@@ -122,8 +123,8 @@ begin
     jsonb_build_object('bindingId',device,'type','open_manual','args',jsonb_build_object('taskId',task_id))),array['42501','P0002','22023']);
   perform public.test_apply_pipeline_denied(format('select pg_temp.browser(%L,''commands.request'',%L)',owner_id,
     jsonb_build_object('bindingId',device,'type','check_session','args',jsonb_build_object('portal','linkedin'))),array['P0002','42501']);
-  perform public.test_apply_pipeline_assert(not exists(select 1 from public.apply_submission_reservations where task_id=task_id)
-    and not exists(select 1 from public.apply_match_grants where task_id=task_id) and not exists(select 1 from public.apply_match_manual_receipts where task_id=task_id),
+  perform public.test_apply_pipeline_assert(not exists(select 1 from public.apply_submission_reservations r where r.task_id=task_id)
+    and not exists(select 1 from public.apply_match_grants g where g.task_id=task_id) and not exists(select 1 from public.apply_match_manual_receipts m where m.task_id=task_id),
     'a manual capture earns no reservation, grant or manual receipt');
 
   -- A broad run never picks up a private capture.
