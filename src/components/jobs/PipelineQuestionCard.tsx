@@ -12,11 +12,10 @@ export function PipelineQuestionCard({ question, tasks, busy, canAnswer, onAnswe
   const [expires, setExpires] = useState("");
   const [scopeConfirmed, setScopeConfirmed] = useState(false);
   const manual = needsHumanQuestion(question);
-  const timeSensitive = ["currentSalary", "expectedSalary", "workAuthorization", "requiresSponsorship", "noticePeriod"].includes(question.meaning);
   const linkedTasks = tasks.filter(task => question.taskIds.includes(task.id));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !canAnswer || manual || !answer.trim() || !confirmed || !scopeConfirmed || (timeSensitive && !expires)) return;
+    if (busy || !canAnswer || manual || !answer.trim() || !confirmed || !scopeConfirmed) return;
     await onAnswer({ answer, scope: question.scope, scopeKey: question.scopeKey, ...(expires ? { expiresAt: `${expires}T23:59:59.000Z` } : {}), confirm: true });
   };
   return <article aria-label={`Question: ${question.questionText}`} className="rounded-lg border border-warn/25 bg-deep/40 p-3">
@@ -39,13 +38,13 @@ export function PipelineQuestionCard({ question, tasks, busy, canAnswer, onAnswe
         </select> : question.controlType === "textarea" ? <textarea aria-label={`Answer to ${question.questionText}`} className="inp mt-1 w-full" disabled={busy || !canAnswer} value={answer} maxLength={10000} onChange={event => { setAnswer(event.target.value); setConfirmed(false); }} />
           : <input aria-label={`Answer to ${question.questionText}`} className="inp mt-1 w-full" disabled={busy || !canAnswer} type={["email", "tel", "url", "number", "date"].includes(question.controlType) ? question.controlType : "text"} step="any" value={answer} maxLength={10000} onChange={event => { setAnswer(event.target.value); setConfirmed(false); }} />}
       </label>
-      <label className="block text-[11px]">Answer valid until (UTC){timeSensitive ? " · required for this time-sensitive answer" : " · optional"}
+      <label className="block text-[11px]">Answer valid until (UTC) · optional — after this date the worker asks again instead of reusing it
         <input type="date" aria-label={`Answer expiry for ${question.questionText}`} disabled={busy || !canAnswer} className="inp mt-1 w-full" value={expires} onChange={event => { setExpires(event.target.value); setConfirmed(false); }} />
       </label>
       <label className="flex items-start gap-2 text-[11px]"><input type="checkbox" disabled={busy || !canAnswer} checked={scopeConfirmed} onChange={event => setScopeConfirmed(event.target.checked)} />Use this answer only for the displayed {question.scope} scope and the same question/options/context. I explicitly approve that reuse scope.</label>
       <label className="flex items-start gap-2 text-[11px]"><input type="checkbox" disabled={busy || !canAnswer} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />I confirm this answer is factual and current.</label>
       <p className="text-[11px] text-mut">No answer is suggested or guessed. One confirmation can unblock the matching applications shown above; changed context or a new profile revision asks again.</p>
-      <button className={btnPrimary + btnSm} type="submit" disabled={busy || !canAnswer || !answer.trim() || !scopeConfirmed || !confirmed || (timeSensitive && !expires)}>Confirm answer once</button>
+      <button className={btnPrimary + btnSm} type="submit" disabled={busy || !canAnswer || !answer.trim() || !scopeConfirmed || !confirmed}>Confirm answer once</button>
     </form>}
   </article>;
 }

@@ -163,6 +163,17 @@ describe("manual queue and preference learning", () => {
     expect(within(queue).getByRole("button", { name: "Open exact job on local agent" }).hasAttribute("disabled")).toBe(true);
     expect(mocks.requestCommand).not.toHaveBeenCalled();
   });
+  it("collapses the manual queue section without losing its region or controls", async () => {
+    const queue = await open();
+    const disclosure = within(queue).getByText("Manual queue and match learning · selected agent").closest("details");
+    expect(disclosure?.open).toBe(true);
+    expect(within(queue).getByRole("article", { name: "Match learning: Retained React role" })).toBeTruthy();
+    fireEvent.click(within(queue).getByText("Manual queue and match learning · selected agent"));
+    expect(disclosure?.open).toBe(false);
+    fireEvent.click(within(queue).getByText("Manual queue and match learning · selected agent"));
+    expect(disclosure?.open).toBe(true);
+    expect(within(queue).getByRole("article", { name: "Match learning: Retained React role" })).toBeTruthy();
+  });
   it("account changes discard a delayed learning success and private learning content", async () => {
     let resolve!: (value: { ok: true }) => void;
     mocks.recordMatchFeedback.mockReturnValue(new Promise(r => { resolve = r; }));

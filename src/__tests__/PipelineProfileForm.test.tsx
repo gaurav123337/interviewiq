@@ -236,23 +236,31 @@ describe("guided application profile", () => {
     change(label, answer); expect(field(country).value).toBe("CA"); expect(field(expiry).value).toBe(future);
   });
 
+  it("saves a time-sensitive fact without an expiry date", async () => {
+    const { onConfirm } = setup(); importAccount(); await waitFor(() => expect(field("Full name").value).toBe("Synthetic Reader"));
+    change("Notice period / availability", "30 days");
+    approve(); attest(); save();
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
+    expect(onConfirm.mock.calls[0][0].facts.noticePeriod).not.toHaveProperty("validUntil");
+  });
+
   it.each([
     ["Notice period / availability", "30 days", "Notice period"], ["Current salary", "120", "Current salary"], ["Expected salary", "140", "Expected salary"],
     ["Salary currency (ISO code)", "USD", "Salary currency"], ["Legally authorized to work in this country", "true", "Work authorization"], ["Requires sponsorship in this country", "false", "Sponsorship"],
-  ])("opens and focuses the exact expiry for %s without confirming it", async (label, value, errorLabel) => {
+  ])("opens and focuses an invalid expiry for %s without confirming it, and accepts a future date", async (label, value, errorLabel) => {
     const { onConfirm } = setup(); importAccount(); await waitFor(() => expect(field("Full name").value).toBe("Synthetic Reader"));
     change(label, value);
     if (label !== "Notice period / availability") change(`${label} country scope`, "US");
     if (label === "Current salary" || label === "Expected salary") {
       change("Salary currency (ISO code)", "USD"); change("Salary currency (ISO code) country scope", "US"); change("Salary currency (ISO code) valid until", future);
     }
+    change(`${label} valid until`, "2000-01-01");
     approve(); attest(); save();
     const control = field(`${label} valid until`);
     expect(control.closest("details")?.open).toBe(true); expect(document.activeElement).toBe(control);
     expect(control.getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(control.getAttribute("aria-describedby")!)?.textContent).toMatch(new RegExp(`^${errorLabel}:.*future expiry`, "i"));
     expect(onConfirm).not.toHaveBeenCalled();
-    change(`${label} valid until`, "2000-01-01"); approve(); attest(); save(); expect(onConfirm).not.toHaveBeenCalled();
     change(`${label} valid until`, future); approve(); attest(); save(); expect(onConfirm).toHaveBeenCalledOnce();
   });
 });

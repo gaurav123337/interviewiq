@@ -177,7 +177,6 @@ export function validateProfileConfirmation(value: { facts: Record<string, Verif
     if (!Object.keys(verified).length) return "Enter the facts you have verified before confirming your profile.";
     for (const [key, fact] of Object.entries(verified)) {
       if (Date.parse(fact.confirmedAt) > now + 1000) return "Fact confirmation cannot be in the future.";
-      if (["noticePeriod", "currentSalary", "expectedSalary", "salaryCurrency", "workAuthorization", "requiresSponsorship"].includes(key) && (!fact.validUntil || Date.parse(fact.validUntil) <= now)) return "Salary, availability and work-authorization facts need a future expiry date.";
       if (fact.validUntil && (Date.parse(fact.validUntil) <= now || Date.parse(fact.validUntil) <= Date.parse(fact.confirmedAt))) return "Fact expiry must be after confirmation and in the future.";
       if (["workAuthorization", "requiresSponsorship"].includes(key) && (typeof fact.value !== "boolean" || !fact.scope?.country)) return "Work authorization and sponsorship are separate country-bound yes/no facts.";
       if (["currentSalary", "expectedSalary"].includes(key) && (!verified.salaryCurrency || !fact.scope?.country)) return "Salary facts need an explicit currency and country.";
@@ -463,7 +462,6 @@ export function createPipelineClient(userId: string) {
     }
     if (question.controlType === "number" && (!/^-?\d+(?:\.\d+)?$/.test(answer) || !Number.isFinite(Number(answer)))) fail("Enter a numeric answer for this question.");
     if (input.expiresAt !== undefined && Date.parse(date(input.expiresAt)) <= Date.now()) fail("Answer expiry must be in the future.");
-    if (["currentSalary", "expectedSalary", "workAuthorization", "requiresSponsorship", "noticePeriod"].includes(question.meaning) && !input.expiresAt) fail("This time-sensitive answer needs an expiry date.");
     const result = await action("questions.answer", { questionId: id(question.id), answer, scope: input.scope, scopeKey: input.scopeKey, ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}), confirm: true });
     return { answer: answerRow(result.answer, userId), revision: integer(result.revision) };
   }
