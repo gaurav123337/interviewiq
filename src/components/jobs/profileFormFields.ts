@@ -84,7 +84,7 @@ export function reviewProfile(profile: PipelineProfile | null, values: Fields, c
     const savedExpiry = profile?.facts[key]?.validUntil;
     let validUntil = savedExpiry;
     if (EXPIRING_KEYS.includes(key) && expires[key] !== savedExpiry?.slice(0, 10)) validUntil = expires[key] ? until(expires[key]) : undefined;
-    if (EXPIRING_KEYS.includes(key) && !(Date.parse(validUntil ?? "") > now)) errors[`${key}-expiry`] = `${EXPIRY_LABELS[key]}: choose a future expiry date, or clear your answer.`;
+    if (EXPIRING_KEYS.includes(key) && validUntil && !(Date.parse(validUntil) > now)) errors[`${key}-expiry`] = `${EXPIRY_LABELS[key]}: choose a future expiry date, or clear the date.`;
     if (!EXPIRING_KEYS.includes(key) && validUntil && !(Date.parse(validUntil) > now)) errors[key] = "This saved fact has expired. Clear it rather than confirming an expired answer.";
     facts[key] = { value, source: "user", confirmedAt, ...(Object.keys(scope).length ? { scope } : {}), ...(validUntil ? { validUntil } : {}) };
   }

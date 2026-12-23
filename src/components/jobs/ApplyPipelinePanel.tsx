@@ -362,7 +362,8 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
               onOpen={async () => { await sendCommand("open_question", undefined, question.id); }} />)}</div>}
           </section>
           <section aria-label="Manual queue and match learning" className="rounded-xl border border-line/10 p-4">
-            <h4 className="text-[14px] font-bold">Manual queue and match learning · selected agent</h4>
+            <details open>
+            <summary className="cursor-pointer text-[14px] font-bold">Manual queue and match learning · selected agent</summary>
             <p className="mt-1 text-[12px] text-mut">Skipped, filtered and close-match jobs are retained, not deleted. Apply/skip choices are scoped preferences only; they never grant submission permission or override factual vetoes. A yes to a skill-gap question only suggests a manual profile update and exact resume reapproval.</p>
             {privateData.learningError && <p className="mt-2 text-[12px] text-warn">{privateData.learningError} Learning actions and manual-open commands are disabled. Existing controls and exact job links remain available.</p>}
             {!bindingId ? <p className="mt-2 text-[12px]">Select an agent to inspect its retained candidates.</p> : !tasks.length ? <p className="mt-2 text-[12px]">No retained tasks for this agent.</p> : <div className="mt-3 space-y-3">{tasks.filter(task => !!task.matchDecision || ["manual_actionable", "waiting_match_answer", "manual_applied", "user_skipped", "filtered", "waiting_review", "unsupported", "unverified"].includes(task.status)).map(task => <PipelineMatchLearningCard
@@ -399,6 +400,7 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
                 {!grant.revokedAt && <button type="button" className={btnDanger + btnSm + " mt-2"} disabled={busy} onClick={() => void operation(client => client.revokeLearning({ grantId: grant.id }), () => "Scoped autonomy grant revoked. Future submissions must recheck permission.", true)}>Revoke autonomy grant</button>}
               </li>)}</ul>
             </>}
+            </details>
           </section>
           <section aria-label="Pipeline answer bank" className="rounded-xl border border-line/10 p-4">
             <h4 className="text-[14px] font-bold">Verified answer bank · revision {privateData.answersRevision}</h4>

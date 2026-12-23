@@ -472,9 +472,10 @@ describe("explicit factual approval validation", () => {
     expect(DEFAULT_PIPELINE_SETTINGS.enabled).toBe(false); expect(DEFAULT_PIPELINE_SETTINGS.autoSubmit).toBe(false);
     expect(DEFAULT_PIPELINE_SETTINGS.aiConsent).toBe(false); expect(validatePipelineSettings(DEFAULT_PIPELINE_SETTINGS)).toBeNull();
   });
-  it("work authorization and sponsorship require independent country-bound boolean facts and expiry", () => {
-    expect(validateProfileConfirmation({ facts: { workAuthorization: fact(true) }, resumeText: "", resumeApproved: false }, now)).toMatch(/expiry/);
+  it("work authorization and sponsorship require independent country-bound boolean facts; expiry is optional and validated when set", () => {
+    expect(validateProfileConfirmation({ facts: { workAuthorization: fact(true) }, resumeText: "", resumeApproved: false }, now)).toMatch(/country-bound/);
     expect(validateProfileConfirmation({ facts: { workAuthorization: fact(true, { validUntil }) }, resumeText: "", resumeApproved: false }, now)).toMatch(/country-bound/);
+    expect(validateProfileConfirmation({ facts: { workAuthorization: fact(true, { scope: { country: "IN" } }), requiresSponsorship: fact(false, { scope: { country: "IN" } }) }, resumeText: "own resume", resumeApproved: true }, now)).toBeNull();
     expect(validateProfileConfirmation({ facts: { workAuthorization: fact(true, { validUntil, scope: { country: "IN" } }), requiresSponsorship: fact(false, { validUntil, scope: { country: "IN" } }) }, resumeText: "own resume", resumeApproved: true }, now)).toBeNull();
   });
   it("salary cannot be silently assumed or converted and expired facts are rejected", () => {

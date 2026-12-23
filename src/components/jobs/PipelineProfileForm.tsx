@@ -126,7 +126,7 @@ export function PipelineProfileForm({ profile, busy, saving = false, canEdit, on
         <input {...attrs(`${key}-country`)} className={inputClass} aria-label={`${label} country scope`} maxLength={2} placeholder="e.g. IN" value={countries[key] ?? ""}
           onChange={e => { const value = e.target.value; changed(); setCountries(old => ({ ...old, [key]: value })); }} />
       </label>{errorFor(`${key}-country`)}</>}
-      {answered && EXPIRING_KEYS.includes(key) && <><label className="block text-mut">Valid until (UTC)
+      {answered && EXPIRING_KEYS.includes(key) && <><label className="block text-mut">Valid until (UTC) · optional
         <input {...attrs(`${key}-expiry`)} className={inputClass} type="date" aria-label={`${label} valid until`} value={expires[key] ?? ""}
           onChange={e => { const value = e.target.value; changed(); setExpires(old => ({ ...old, [key]: value })); }} />
       </label>{errorFor(`${key}-expiry`)}</>}
@@ -160,7 +160,7 @@ export function PipelineProfileForm({ profile, busy, saving = false, canEdit, on
           <p className="text-[12px] text-mut">Open a section to review or add facts. Leave anything you haven’t verified blank.</p>
           {GROUPS.map(group => <details key={group.title} className={disclosure}>
             <summary className={summary}>{group.title} <span className="font-normal text-mut">· {group.keys.filter(k => values[k]?.trim()).length} provided</span></summary>
-            {group.keys.some(k => EXPIRING_KEYS.includes(k)) && <p className="text-[12px] text-mut">Set a future expiry for each answer. Salary amounts, work authorization and sponsorship also need a country.</p>}
+            {group.keys.some(k => EXPIRING_KEYS.includes(k)) && <p className="text-[12px] text-mut">Salary, availability, work authorization and sponsorship change over time. Set a <b>Valid until</b> date to reuse a fact only until then — after that date it is ignored and the worker asks you again. Leave it blank to keep the fact until you change it. Salary amounts, work authorization and sponsorship also need a country.</p>}
             <div className="grid gap-3 sm:grid-cols-2">{group.keys.map(factField)}</div>
           </details>)}
           <details className={disclosure}>

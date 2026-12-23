@@ -78,19 +78,12 @@ function calls(backend: FixtureBackend, action: string) { return backend.calls.f
   await availability.click(); await notice.fill("30 days"); await availability.click();
 
   await approve.check(); await expect(confirm).toBeDisabled(); await attest.check(); await confirm.click();
-  const expiry = panel.getByLabel("Notice period / availability valid until", { exact: true });
-  await expect(expiry).toBeVisible(); await expect(expiry).toBeFocused();
-  await expect(expiry).toHaveAccessibleDescription(/future expiry/i);
-  await capture(availability.locator(".."), "availability-expiry-error");
-  expect(calls(backend, "profile.confirm")).toHaveLength(0);
-  await expiry.fill("2099-01-01");
-  await expect(approve).not.toBeChecked(); await expect(attest).not.toBeChecked();
-  await approve.check(); await attest.check(); await confirm.click();
   await expect(panel.getByText(/Profile saved · Resume approved/)).toBeVisible();
   await expect(panel.getByRole("button", { name: "Edit profile", exact: true })).toBeVisible();
   await expect(run).toBeDisabled();
   expect(backend.pipelineProfiles.get(USER_A)).toMatchObject({ revision: 1, resume_text: resume, resume_approved: true,
-    facts: { name: { value: "Synthetic Reader" }, email: { value: "reader@example.invalid" }, skills: { value: ["TypeScript"] }, noticePeriod: { value: "30 days", validUntil: "2099-01-01T23:59:59.000Z" } } });
+    facts: { name: { value: "Synthetic Reader" }, email: { value: "reader@example.invalid" }, skills: { value: ["TypeScript"] }, noticePeriod: { value: "30 days" } } });
+  expect(backend.pipelineProfiles.get(USER_A)?.facts.noticePeriod).not.toHaveProperty("validUntil");
 
   const enable = panel.getByLabel("Enable the application pipeline for my account", { exact: true });
   await expect(enable).not.toBeChecked(); await enable.check();
