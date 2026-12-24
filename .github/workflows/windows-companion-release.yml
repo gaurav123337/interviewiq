@@ -70,7 +70,7 @@ jobs:
           zip -j "$RUNNER_TEMP/controls.zip" packaging/windows/{clean-smoke.ps1,release-policy.ps1,smoke-lifecycle.mjs}
           digest=$(sha256sum "$RUNNER_TEMP/controls.zip")
           printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-controls-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/controls.zip
@@ -178,7 +178,7 @@ jobs:
           if (Test-Path -LiteralPath $controls) { throw 'Clean VM work directory is not fresh' }
           Expand-Archive -LiteralPath $archive -DestinationPath $controls
           & (Join-Path $controls 'clean-smoke.ps1')
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-smoke-${{ matrix.os }}-${{ matrix.scenario }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/smoke-${{ matrix.os }}-${{ matrix.scenario }}.json
@@ -250,7 +250,7 @@ jobs:
           SIGNED_THUMBPRINT: ${{ needs.sign.outputs.signer_thumbprint }}
         run: node packaging/windows/release.mjs observe
       - name: Upload post-publication proof only
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-release-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/companion-release.json
