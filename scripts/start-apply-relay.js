@@ -60,10 +60,9 @@ async function spawnRelay() {
   /* launchPersistentContext with a pipe-free CDP port: the RELAY browser is
      the long-lived session; engine runs CONNECT to it and disconnect. */
   const ctx = await chromium.launchPersistentContext(RELAY_PROFILE, {
-    headless: false, // a headed relay keeps job-board fingerprint checks calm
+    headless: false,
     viewport: { width: 1380, height: 900 },
     args: [
-      "--disable-blink-features=AutomationControlled",
       `--remote-debugging-port=${CDP_PORT}`,
       "--remote-allow-origins=*", // CDP websocket accepts the engine's origin
       "--no-first-run",

@@ -57,6 +57,31 @@ describe("exact-only Greenhouse routes", () => {
     }
     expect(calls).toBe(0);
   });
+  it("fails closed for unsupported hosts, localhost, private addresses and non-https links before any fetch", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls++; return new Response("should not be requested"); };
+    for (const url of [
+      "https://acme.com/jobs/1", "https://careers.employer.com/job/42",
+      "https://localhost/jobs/1", "https://127.0.0.1/jobs/1", "https://192.168.1.5/jobs/1",
+      "http://boards.greenhouse.io/example/jobs/42", "https://user:pass@boards.greenhouse.io/example/jobs/42",
+      "https://boards.greenhouse.io:8443/example/jobs/42", "https://evil-boards.greenhouse.io.evil.com/example/jobs/42"
+    ]) {
+      expect(await importFromUrl(url, fetcher)).toMatchObject({ ok: false, reason: "blocked", unsupportedHost: true });
+      expect(await importFromUrlWithFallback(url, { fetcher })).toMatchObject({ ok: false, reason: "blocked", unsupportedHost: true });
+    }
+    expect(calls).toBe(0);
+  });
+  it("accepts supported public portal and Workday tenant hosts", async () => {
+    for (const [url, id] of [
+      ["https://boards.greenhouse.io/example/jobs/42", "other"],
+      ["https://jobs.lever.co/example/123e4567-e89b-12d3-a456-426614174000", "other"],
+      ["https://jobs.ashbyhq.com/notion/f1f9e19d-cbf3-49eb-9824-d04adf2e3d75", "other"],
+      ["https://company.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_R1", "other"]
+    ] as const) {
+      const platform = platformFromUrl(url);
+      expect(platform?.id).toBe(id);
+    }
+  });
 });
 
 describe("platformFromUrl", () => {
@@ -186,7 +211,7 @@ describe("importFromUrl (direct public fetch)", () => {
       if (u.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /secret", { status: 200 });
       return new Response(html, { status: 200, headers: { "Content-Type": "text/html" } });
     };
-    const out = await importFromUrl("https://acme.com/jobs/1", fetcher);
+    const out = await importFromUrl("https://boards.greenhouse.io/example/jobs/123456", fetcher);
     expect(out.ok).toBe(true);
     if (out.ok) {
       expect(out.job.title).toContain("Staff Data Engineer");
@@ -197,17 +222,17 @@ describe("importFromUrl (direct public fetch)", () => {
 
   it("blocks when robots.txt disallows the path", async () => {
     const fetcher = async (u: string) =>
-      u.endsWith("/robots.txt") ? new Response("User-agent: *\nDisallow: /jobs/", { status: 200 }) : new Response("", { status: 200 });
-    const out = await importFromUrl("https://acme.com/jobs/1", fetcher);
+      u.endsWith("/robots.txt") ? new Response("User-agent: *\nDisallow: /example/", { status: 200 }) : new Response("", { status: 200 });
+    const out = await importFromUrl("https://boards.greenhouse.io/example/jobs/123456", fetcher);
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.reason).toBe("blocked");
   });
 
   it("fails gracefully on HTTP errors and CORS throws", async () => {
-    const httpErr = await importFromUrl("https://acme.com/jobs/1", async () => new Response("nope", { status: 404 }));
+    const httpErr = await importFromUrl("https://boards.greenhouse.io/example/jobs/123456", async () => new Response("nope", { status: 404 }));
     expect(httpErr.ok).toBe(false);
     if (!httpErr.ok) expect(httpErr.reason).toBe("network");
-    const corsErr = await importFromUrl("https://acme.com/jobs/1", async () => { throw new TypeError("Failed to fetch"); });
+    const corsErr = await importFromUrl("https://boards.greenhouse.io/example/jobs/123456", async () => { throw new TypeError("Failed to fetch"); });
     expect(corsErr.ok).toBe(false);
     if (!corsErr.ok) expect(corsErr.reason).toBe("network");
   });

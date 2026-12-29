@@ -1,3 +1,5 @@
+import { isGenericImportDestination } from "./importHosts.ts";
+
 // Route these hosts to exact review, including malformed links. This is not
 // permission to fetch them: only parseGreenhousePostingUrl can supply an ID.
 export function needsGreenhouseExactReview(raw: string): boolean {
@@ -5,8 +7,10 @@ export function needsGreenhouseExactReview(raw: string): boolean {
   catch { return false; }
 }
 
+/** Generic import destination: only a supported HTTPS portal host, never an
+ *  exact-review host. Kept as a named export for existing callers/tests. */
 export function isGenericJobPageDestination(url: URL): boolean {
-  return !needsGreenhouseExactReview(url.href);
+  return isGenericImportDestination(url);
 }
 
 interface PublicPosting { board: string; externalId: string; region: "us" | "eu"; url: string }

@@ -22,7 +22,7 @@ import { getRemoteConfig } from "../services/remoteConfig";
 import { fire } from "../services/notifications";
 import { STORAGE_KEYS, storageGet, storageSet } from "../services/storage";
 import {buildCoverLetter, buildResume, getApplyKit, saveApplyKit} from "../services/applyKit";
-import {dueFollowUps, getTrack, listTracks, markAppliedVia, markFollowUpNotified, setFollowUp, setStatus, STATUS_META, type ApplyStatus, type ApplyTrack} from "../services/applyTrack";
+import {dueFollowUps, getTrack, listTracks, markFollowUpNotified, setFollowUp, setStatus, STATUS_META, type ApplyStatus, type ApplyTrack} from "../services/applyTrack";
 import {benchLevelForYears, detectMarket, type BenchLevel, type Market} from "../services/salaryBench";
 
 import { downloadZip } from "../services/zip";
@@ -84,8 +84,6 @@ export function Jobs() {
   const [importOpen, setImportOpen] = useState(false);
   /* batch apply queue — work through the just-imported jobs one by one */
   const [applyQueue, setApplyQueue] = useState<JobPosting[] | null>(null);
-  /* apply hand-off (Lane C) — first-use explainer shown once */
-  const [applyHintShown, setApplyHintShown] = useState(() => storageGet<boolean>(STORAGE_KEYS.externalApplyHint, false));
   const [showResumeBanner, setShowResumeBanner] = useState(false);
   /* "Make ATS-ready" pipeline over the uploaded resume */
   const [atsOpen, setAtsOpen] = useState(false);
@@ -390,17 +388,8 @@ export function Jobs() {
       else toast("Sign in to preview this exact posting.");
       return;
     }
-    const via = sourceLabel(j.source);
-    window.open(j.url || "#", "_blank", "noopener");
-    markAppliedVia(j.id, via);
-    setTracks(m => ({ ...m, [j.id]: getTrack(j.id)! }));
-    if (!applyHintShown) {
-      toast(`🔗 Opened ${via} in a new tab — you complete the application there. InterviewIQ never applies for you.`);
-      setApplyHintShown(true);
-      storageSet(STORAGE_KEYS.externalApplyHint, true);
-    } else {
-      toast(`🔗 Opened the application on ${via} — marked as applied (follow-up in 2 weeks)`);
-    }
+    window.open(j.url, "_blank", "noopener,noreferrer");
+    toast(`Complete the application on ${sourceLabel(j.source)}. Opening a link does not mark it applied.`);
   };
 
   /* distinct feed sources for the filter chips (M5) — region-aware: the

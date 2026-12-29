@@ -113,15 +113,24 @@ Deno.test("an allowlisted fetch refuses an off-list redirect before any second D
   assertEquals([...resolved], ["boards-api.greenhouse.io"]);
 });
 
-Deno.test("generic imports do not follow an employer URL into a Greenhouse dashboard or EU page", async () => {
+Deno.test("generic imports do not follow a supported portal link into a Greenhouse dashboard or EU page", async () => {
   for (const host of ["my.greenhouse.io", "job-boards.eu.greenhouse.io"]) {
     const sent: string[] = [];
     await withFakeNetwork(async () => {
-      await assertRejects(() => safeFetch("https://careers.employer.com/job/42", { allowDestination: isGenericJobPageDestination }), SafeFetchError, "destination not allowed");
+      await assertRejects(() => safeFetch("https://boards.greenhouse.io/example/jobs/42", { allowDestination: isGenericJobPageDestination }), SafeFetchError, "destination not allowed");
     }, async url => { sent.push(String(url)); return new Response(null, { status: 302, headers: { Location: `https://${host}/jobs/example/42` } }); },
     async (_host, kind) => kind === "A" ? ["8.8.8.8"] : []);
-    assertEquals(sent, ["https://careers.employer.com/job/42"]);
+    assertEquals(sent, ["https://boards.greenhouse.io/example/jobs/42"]);
   }
+});
+
+Deno.test("generic imports refuse an unsupported host before the first request", async () => {
+  const sent: string[] = [];
+  await withFakeNetwork(async () => {
+    await assertRejects(() => safeFetch("https://careers.employer.com/job/42", { allowDestination: isGenericJobPageDestination }), SafeFetchError, "destination not allowed");
+  }, async url => { sent.push(String(url)); return new Response("should not be requested"); },
+  async (_host, kind) => kind === "A" ? ["8.8.8.8"] : []);
+  assertEquals(sent, []);
 });
 
 Deno.test("an allowlisted host must not resolve to any reserved address", async () => {

@@ -1,8 +1,12 @@
 /* import-job — Lane B of platform integrations: fetch a PUBLIC job posting
-   the user pasted (Naukri, LinkedIn, Indeed, any site) and return the
+   the user pasted from a supported public portal host (Greenhouse, Lever,
+   Ashby, Workday tenant sites, curated public boards) and return the
    normalized fields for the client to turn into a feed JobPosting.
 
    Guardrails (see docs/phase2-platform-integrations.md + docs/app-security.md):
+   - SUPPORTED PORTAL HOSTS ONLY (see _shared/importHosts.ts): https, no
+     credentials, no custom port. Gated portals (LinkedIn, Naukri) are never
+     fetched — direct posting links route to private manual capture.
    - PUBLIC pages only, at the user's direction. No login-gated access,
      no credentials, no submission automation.
    - robots.txt is honored before any fetch (RFC 9309 prefix semantics).
@@ -25,6 +29,7 @@ import { extractSalary, type SalaryBand } from "../_shared/salary.ts";
 import { extractFromJsonLd, parseMeta, robotsAllows, stripHtml, type RawJobPage, isListingPage, extractListingLinks } from "../_shared/importPage.ts";
 import { ExactGreenhouseError, loadExactGreenhouse } from "../_shared/exactGreenhouse.ts";
 import { isGenericJobPageDestination, needsGreenhouseExactReview } from "../_shared/greenhousePostingUrl.ts";
+import { isSupportedImportUrl } from "../_shared/importHosts.ts";
 import { parseManualCaptureUrl } from "../_shared/manualCaptureUrl.ts";
 import { serviceClient } from "../_shared/serviceClient.ts";
 
@@ -90,6 +95,13 @@ Deno.serve(async (req) => {
     const manualTarget = parseManualCaptureUrl(url);
     if (manualTarget) return new Response(JSON.stringify({ ok: false, manualCapture: true, portal: manualTarget.portal,
       error: `InterviewIQ does not fetch ${manualTarget.portal === "naukri" ? "Naukri" : "LinkedIn"} postings. Use Jobs → Application setup → Private manual capture for Naukri or LinkedIn to enter the details yourself. No page was fetched or queued.` }), { status: 422, headers });
+    /* Supported portal hosts only (HTTPS, no credentials, no custom port).
+       Anything else — arbitrary sites, localhost, private or reserved hosts —
+       fails closed here, before robots.txt or any page request. */
+    if (!isSupportedImportUrl(url)) {
+      return new Response(JSON.stringify({ ok: false, unsupportedHost: true,
+        error: "This link is not from a supported public job portal, so InterviewIQ did not fetch it. Open the posting in your browser and paste the details, or use a supported Greenhouse, Lever, Ashby, Workday or public board link." }), { status: 422, headers });
+    }
 
     /* robots.txt guardrail — blocks before any page fetch (safeFetch: https,
        public hosts only; a blocked robots URL is treated as unreachable) */
@@ -135,61 +147,14 @@ Deno.serve(async (req) => {
       applyUrl: ld?.applyUrl,
       salary: extractSalary(description ?? "")
     };
-    /* Check if this is a listing/search page (multiple jobs) */
+    /* Check if this is a listing/search page (multiple jobs).
+       Gated portals (LinkedIn, Naukri) never reach this point: the host
+       allowlist above rejects them and routes direct posting links to the
+       private manual-capture flow. */
     const isListing = isListingPage(url);
     if (isListing) {
-      const u = new URL(url);
-      
-      /* ---- LinkedIn: use the public guest API ---- */
-      if (/linkedin\.com$/.test(u.hostname)) {
-        const keywords = u.searchParams.get("keywords") ?? u.searchParams.get("q") ?? "";
-        const location = u.searchParams.get("location") ?? "";
-        if (keywords || location) {
-          const apiUrl = new URL("https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search");
-          if (keywords) apiUrl.searchParams.set("keywords", keywords);
-          if (location) apiUrl.searchParams.set("location", location);
-          apiUrl.searchParams.set("start", "0");
-          try {
-            const apiRes = await fetchImportPage(apiUrl.toString(), { timeoutMs: 15_000 });
-            if (apiRes.ok) {
-              const apiHtml = await readBodyText(apiRes, 500_000);
-              // Parse job cards from the HTML fragment
-              const cardRe = /<li[^>]*>[\s\S]*?<\/li>/gi;
-              const titleRe = /class="[^"]*base-search-card__title[^"]*"[^>]*>([^<]+)/i;
-              const companyRe = /class="[^"]*base-search-card__subtitle[^"]*"[^>]*>\s*<a[^>]*>([^<]+)/i;
-              const locationRe = /class="[^"]*job-search-card__location[^"]*"[^>]*>([^<]+)/i;
-              const linkRe = /href=["']([^"']+linkedin\.com\/jobs\/view\/[^"']+)/i;
-              const cards = apiHtml.match(cardRe) ?? [];
-              const jobs: ImportedJob[] = [];
-              for (const card of cards.slice(0, 10)) {
-                const t = card.match(titleRe)?.[1]?.trim();
-                const c = card.match(companyRe)?.[1]?.trim();
-                const l = card.match(locationRe)?.[1]?.trim();
-                const link = card.match(linkRe)?.[1];
-                if (t) {
-                  jobs.push({
-                    title: t,
-                    company: c ?? undefined,
-                    location: l ?? undefined,
-                    description: `Imported from LinkedIn search: ${keywords || location}`,
-                    applyUrl: link ?? url,
-                    salary: null
-                  });
-                }
-              }
-              if (jobs.length > 0) {
-                return new Response(JSON.stringify({ ok: true, jobs, listing: true }), { status: 200, headers });
-              }
-            }
-          } catch { /* fall through */ }
-        }
-        return new Response(JSON.stringify({
-          ok: false,
-          error: "Couldn't extract jobs from this LinkedIn page. Try searching for specific skills (e.g. 'react developer India') and paste the search URL, or paste individual job posting URLs."
-        }), { status: 200, headers });
-      }
-
-      /* ---- Generic listing pages: try extract links then fetch each ---- */
+      /* Generic listing pages: try extract links then fetch each on the
+         same supported host. Every hop is re-validated by safeFetch. */
       const links = extractListingLinks(html, url);
       if (links.length === 0) {
         return new Response(JSON.stringify({

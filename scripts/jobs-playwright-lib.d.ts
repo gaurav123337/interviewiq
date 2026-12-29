@@ -71,3 +71,10 @@ export function buildReport(perTarget: { targetId: string; host: string; found?:
 export function buildReportSql(report: unknown, startedAt: number): string;
 export function normalizeUrl(href: string, baseUrl: string): string;
 export function parseRelativeDate(raw: string): string | null;
+
+export function httpDiagnostic(status: number, body?: unknown): string;
+export function reportConfirmed(rows: unknown): boolean;
+export function summarizeRun(input: {
+  targets: number; extracted: number; persisted: number; targetErrors?: number;
+  reportSaved: boolean; reportError?: string; writeFailed?: boolean; writeError?: string;
+}): { ok: boolean; exitCode: number; extracted: number; persisted: number; reportSaved: boolean; problems: string[]; lines: string[] };

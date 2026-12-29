@@ -20,7 +20,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   loadTargets, extractJob, jobIdentity, dedupeJobs,
-  buildJobsUpsertSql, buildReport, buildReportSql
+  buildJobsUpsertSql, buildReport, buildReportSql,
+  httpDiagnostic, reportConfirmed, summarizeRun
 } from "./jobs-playwright-lib.js";
 import { loadAiProviderConfig } from "./ai-config.js";
 
@@ -35,20 +36,21 @@ const dim = (s) => `\x1b[2m${s}\x1b[0m`;
 
 async function runSql(sql) {
   if (!sql) return [];
+  let res;
   try {
-    const res = await fetch(`${API}/projects/${projectRef}/database/query`, {
+    res = await fetch(`${API}/projects/${projectRef}/database/query`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ query: sql })
     });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`SQL ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
-    return body;
   } catch (e) {
     /* network blips must not escape as unhandled rejections — the report row
        (and the cron log) still get a chance to be written downstream */
-    throw new Error(`SQL unreachable: ${e.message}`);
+    throw new Error(httpDiagnostic(0, e.message));
   }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(httpDiagnostic(res.status, body));
+  return Array.isArray(body) ? body : [];
 }
 
 /* ----------------------------- AI normalize ----------------------------- */
@@ -220,38 +222,51 @@ async function main() {
     if (ai?.key) finalJobs = await aiNormalize(capped, ai);
   }
 
-  let sqlError = false;
+  /* Persisted counts come from the rows the database RETURNED, never from the
+     input array length. A resolved SQL call with no rows is not a save. */
+  let writeFailed = false, writeError = "", persisted = 0;
   if (finalJobs.length) {
     try {
-      await runSql(buildJobsUpsertSql(finalJobs));
-      for (const p of perTarget) p.added = finalJobs.filter(j => j.targetId === p.targetId).length;
+      const rows = await runSql(buildJobsUpsertSql(finalJobs));
+      if (!reportConfirmed(rows)) {
+        writeFailed = true;
+        writeError = "Supabase acknowledged the request but returned no persisted rows";
+      } else {
+        const savedIds = new Set(rows.map(r => r && r.external_id).filter(Boolean));
+        persisted = savedIds.size;
+        for (const p of perTarget) {
+          const own = finalJobs.filter(j => j.targetId === p.targetId);
+          p.added = own.filter(j => savedIds.has(j.externalId)).length;
+        }
+      }
     } catch (e) {
       console.error(red(`  ✗ upsert failed: ${e.message}`));
-      sqlError = true;
+      writeFailed = true; writeError = String(e.message || e).slice(0, 200);
     }
   }
 
   const report = buildReport(perTarget, startedAt);
+  let reportSaved = false, reportError = "";
   try {
-    await runSql(buildReportSql(report, startedAt));
+    const reportRows = await runSql(buildReportSql(report, startedAt));
+    reportSaved = reportConfirmed(reportRows);
+    if (!reportSaved) reportError = "Supabase returned no report row";
   } catch (e) {
-    console.warn(yellow(`  (report not saved: ${e.message.slice(0, 160)})`));
+    reportError = String(e.message || e).slice(0, 200);
+    console.warn(yellow(`  (report not saved: ${reportError})`));
   }
+
   const failed = perTarget.filter((p) => p.error).length;
-  console.log(green(`\n✓ ${capped.length} extracted / ${report.added} upserted across ${targets.length} target(s) — enters the feed round-robin via FEED_SOURCES.`));
-  /* Selector-drift alarm (2026-09-25): a green run where EVERY target yielded
-     zero postings is how silent selector rot hides (page still loads, selectors
-     match nothing, report says found:0). The per-target '0 postings' error
-     already records the detail — here we also fail the run so Actions shows red
-     and the drift gets looked at instead of shipping silently. */
-  if (!failed && targets.length > 0 && identified.length === 0) {
-    console.error(red("\n✗ SELECTOR DRIFT SUSPECTED: every target loaded but 0 postings matched any selectors."));
-    console.error(red("  Check content/job-playwright-targets.json selectors against the live pages."));
-    process.exit(1);
-  }
-  /* surface failures so Actions shows red: all targets failed (or the upsert
-     broke) → exit 1; partial failures stay green — the report row carries the detail */
-  process.exit(failed === targets.length || sqlError ? 1 : 0);
+  const summary = summarizeRun({
+    targets: targets.length, extracted: capped.length, persisted,
+    targetErrors: failed, reportSaved, reportError, writeFailed, writeError
+  });
+  for (const line of summary.lines) console.log(summary.ok ? green(`\n✓ ${line}`) : red(`\n✗ ${line}`));
+  if (summary.ok) console.log(dim("  Rows enter the feed round-robin via FEED_SOURCES."));
+  /* Surface failures so Actions shows red: a run that saved nothing, missed
+     its report row, or failed every target is never reported as a success
+     (selector-drift runs included: they exit 1 through summarizeRun). */
+  process.exit(summary.exitCode);
 }
 
 main().catch((e) => {

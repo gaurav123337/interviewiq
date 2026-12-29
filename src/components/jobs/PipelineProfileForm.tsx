@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react"
 import { btnGhost, btnPrimary, btnSm } from "../ui";
 import { MAX_PIPELINE_RESUME, validateProfileConfirmation, type PipelineProfile } from "../../services/applyPipeline";
 import { ProfileResumeImport, type ImportDraft } from "./ProfileResumeImport";
+import { applySuggestion, suggestionLines, type DraftField } from "./profileSuggestions";
 import { BOOLEAN_KEYS, COUNTRY_KEYS, EXPIRING_KEYS, GROUPS, LABELS, NUMBER_KEYS, checkSkill, display, portalExpiryProblem, resumeProblem, reviewProfile,
   type Confirmation, type FactKey, type Fields, type PortalRow } from "./profileFormFields";
 
@@ -135,6 +136,19 @@ export function PipelineProfileForm({ profile, busy, saving = false, canEdit, on
     </div>;
   };
   const skillRows = Object.entries(values).filter(([key, v]) => key.startsWith("skillYears:") && v.trim());
+  /* Résumé-context suggestions are derived from the exact text above and are
+     never applied automatically: each one needs an explicit click, resets
+     confirmation, and marks the field as user-edited. */
+  const suggestions = suggestionLines(resumeText);
+  const takeSuggestion = (field: DraftField, value: string) => {
+    const patch = applySuggestion(field, value, { skills: values.skills ?? "", yearsExperience: values.yearsExperience ?? "", role: values.role ?? "" });
+    for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+      touched.current.add(key);
+      if (key === "skills") delete originalLists.current.skills;
+      const next = patch[key] ?? "";
+      changed(); setValues(old => ({ ...old, [key]: next }));
+    }
+  };
   return <section aria-label="Verified application profile" className="rounded-xl border border-line/10 bg-deep/30 p-4">
     <h4 className="text-[14px] font-bold">Your verified application profile</h4>
     <p className="mt-1 text-[12px] text-mut">Start with your name, email, skills and resume. Blank answers stay unknown. You can save verified facts without approving a resume, but the pipeline won’t be ready to run.</p>
@@ -151,6 +165,16 @@ export function PipelineProfileForm({ profile, busy, saving = false, canEdit, on
           </label>
           <p className="text-[11px] text-mut">{resumeText.length.toLocaleString()} / 12,000 characters. Check for extraction errors. Confirming saves this text to your account; approval below permits its use in applications.</p>
           {errorFor("resume")}
+          {suggestions.length > 0 && <div className="space-y-1 rounded-lg border border-line/10 p-3" aria-label="Résumé context suggestions">
+            <p className="text-[12px] text-mut">Suggestions read from your résumé text. Nothing is added until you choose it, and each still needs your confirmation.</p>
+            <ul className="space-y-2">
+              {suggestions.map(suggestion => <li key={suggestion.field} className="text-[12px]">
+                <p>{suggestion.label}: <b>{suggestion.value}</b></p>
+                <p className="text-mut">Context: “{suggestion.evidence}”</p>
+                <button type="button" className={btnGhost + btnSm} onClick={() => takeSuggestion(suggestion.field, suggestion.value)}>Add {suggestion.field === "yearsExperience" ? "total years" : suggestion.field} from résumé</button>
+              </li>)}
+            </ul>
+          </div>}
           <label className="flex items-start gap-2 text-[12px]"><input type="checkbox" disabled={!!resumeIssue} checked={resumeApproved} onChange={e => {
             markDirty(); setConfirmed(false); setResumeApproved(e.target.checked); if (!e.target.checked) clearPortalConsents();
           }} />I approve this exact resume for applications. No AI rewriting is authorized.</label>

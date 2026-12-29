@@ -1,4 +1,4 @@
-/* Platform import modal — paste job URLs from any site and add to feed */
+/* Platform import modal — paste public posting links from supported portals */
 
 import { useState } from "react";
 import type { JobPosting } from "../../types";
@@ -13,7 +13,6 @@ import { addImportedJob, listJobs } from "../../services/jobs";
 import { decodeHtml } from "../../util";
 
 const SAMPLE_IMPORT_URLS = [
-  "https://www.linkedin.com/jobs/search/?keywords=react+developer&location=India",
   "https://jobs.ashbyhq.com/notion/f1f9e19d-cbf3-49eb-9824-d04adf2e3d75",
   "https://jobs.ashbyhq.com/notion/72532ca0-eb7d-4d9e-b982-50f52614fca9"
 ];
@@ -21,12 +20,13 @@ const SAMPLE_IMPORT_URLS = [
 interface Props {
   onClose: () => void;
   onImported: (jobs: JobPosting[]) => void;
-  onApplyQueue: (jobs: JobPosting[]) => void;
+  /** Kept for Jobs.tsx compatibility; importing never auto-opens the queue. */
+  onApplyQueue?: (jobs: JobPosting[]) => void;
   onReviewExact?: (url: string) => void;
   onReviewManual?: (url: string) => void;
 }
 
-export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact, onReviewManual }: Props) {
+export function ImportModal({ onClose, onImported, onReviewExact, onReviewManual }: Props) {
   const [url, setUrl] = useState("");
   const [results, setResults] = useState<{ url: string; job: JobPosting | null; error: string | null }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -73,7 +73,8 @@ export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact, 
     for (const j of jobs) addImportedJob(j);
     onImported(listJobs());
     toast(`\u2795 Imported ${jobs.length} job${jobs.length === 1 ? "" : "s"} \u2014 now in your match feed`);
-    if (jobs.length) onApplyQueue(jobs);
+    /* Importing only adds the posting to the feed. Nothing is queued,
+       marked applied or opened automatically; the apply queue stays opt-in. */
     onClose();
   };
 
@@ -81,12 +82,12 @@ export function ImportModal({ onClose, onImported, onApplyQueue, onReviewExact, 
     <Modal
       onClose={onClose}
       title={"\u2795 Add jobs from platforms"}
-      desc="Paste job links from LinkedIn, Naukri, Indeed, or company career pages. For LinkedIn, paste a search URL with keywords (e.g. linkedin.com/jobs/search/?keywords=react+developer). For other sites, paste individual job posting URLs. One link per line."
+      desc="Paste links from supported public portals: Greenhouse, Lever, Ashby, Workday employer sites, or curated public boards. LinkedIn and Naukri posting links are not fetched — use Save as private capture instead. One link per line."
     >
       <div className="flex items-start gap-2">
         <textarea
           className="inp h-24 w-full flex-1"
-          placeholder={"Paste job links, one per line:\nhttps://www.linkedin.com/jobs/search/?keywords=react+developer\nhttps://www.naukri.com/job/123456\nhttps://jobs.ashbyhq.com/company/uuid"}
+          placeholder={"Paste job links, one per line:\nhttps://boards.greenhouse.io/company/jobs/12345\nhttps://jobs.ashbyhq.com/company/uuid\nhttps://company.wd1.myworkdayjobs.com/Careers/job/…"}
           value={url}
           onChange={e => { setUrl(e.target.value); setError(null); setResults([]); }}
           spellCheck={false}

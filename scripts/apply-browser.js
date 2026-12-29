@@ -290,40 +290,16 @@ export async function acquireApplyContext({ headless = false, endpoint = "", sig
        here. No retry loop needed: the clone can never be "in use". */
     const hadCookies = cloneApplyProfileForSignin();
     console.log(`  🔐 independent sign-in browser: cloned freebuff-apply-profile → freebuff-apply-signin-profile${hadCookies ? " (saved sessions carried over)" : " (fresh — no saved sessions yet)"}`);
-    /* MAXIMIZED real OS window: the sign-in window kept losing the z-order
-       battle against the owner's browser/editor and sat hidden behind them
-       ("nothing is happening") — a maximized launch cannot be missed.
-       GOOGLE OAUTH NEEDS A BRANDED BROWSER: Playwright's bundled Chromium
-       reports the "Chromium" brand and Google answers "This browser or app
-       may not be secure" — the owner sat at a wall that could never submit.
-       The sign-in window therefore uses the machine's INSTALLED Google Chrome
-       (channel: "chrome") while still running on the isolated clone profile;
-       fall back to bundled Chromium when Chrome is not installed. */
-    const launchOpts = {
-      headless,
-      viewport: null,
-      /* #162 GOOGLE OAUTH STUCK BLANK: Playwright launches EVERY browser with
-         --no-sandbox (the "unsupported command-line flag" banner the owner
-         screenshotted) and --enable-automation. The flagged/automated browser
-         is what Google's OAuth popup refused to render. Strip BOTH on the
-         sign-in launch — this is a headed, human-operated window on the
-         owner's own machine, the sandbox is not load-bearing here. */
-      ignoreDefaultArgs: ["--no-sandbox", "--enable-automation"],
-      args: ["--disable-blink-features=AutomationControlled", "--start-maximized", "--hide-crash-restore-bubble"],
-    };
+    // Use the normal browser defaults on both channels. A provider refusal
+    // is a manual stop, not a reason to change automation signals.
+    const launchOpts = { headless, viewport: null, args: ["--start-maximized", "--hide-crash-restore-bubble"] };
     let ctx;
     try {
       ctx = await chromium.launchPersistentContext(SIGNIN_PROFILE_DIR, { ...launchOpts, channel: "chrome" });
-      console.log("  🌐 sign-in window: installed Google Chrome (Google OAuth accepts it) on the isolated clone profile");
     } catch {
-      /* bundled-Chromium fallback: keep Playwright's stock args — the
-         automation-stripping that unblocks Google OAuth is only needed (and
-         only trusted) on the branded channel; the fallback window must just
-         OPEN, and email/OTP works on it */
-      const { ignoreDefaultArgs, ...fallbackOpts } = launchOpts;
-      ctx = await chromium.launchPersistentContext(SIGNIN_PROFILE_DIR, fallbackOpts);
-      console.log("  🌐 sign-in window: bundled Chromium (installed Chrome not found — Google OAuth may refuse it; use email/OTP)");
+      ctx = await chromium.launchPersistentContext(SIGNIN_PROFILE_DIR, launchOpts);
     }
+    console.log("  Sign in yourself. If the provider blocks sign-in, stop and apply manually on the original site.");
     return { ctx, cleanup: () => ctx.close().catch(() => {}), remote: false, reused: false };
   }
 
