@@ -158,7 +158,6 @@ export async function main() {
   try {
     ctx = await chromium.launchPersistentContext(PROFILE, {
       headless: false, viewport: { width: 1380, height: 900 },
-      args: ["--disable-blink-features=AutomationControlled"],
     });
     const page = ctx.pages()[0] ?? (await ctx.newPage());
 

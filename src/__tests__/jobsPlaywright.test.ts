@@ -1,7 +1,9 @@
+/* Fixture tests for the pure collector; no browser, live boards or credentials. */
 import { describe, expect, it } from "vitest";
 import {
   validateTarget, loadTargets, extractJob, jobIdentity, dedupeJobs,
-  buildJobsUpsertSql, buildReport, buildReportSql, normalizeUrl, parseRelativeDate, sqlStr
+  buildJobsUpsertSql, buildReport, buildReportSql, normalizeUrl, parseRelativeDate, sqlStr,
+  httpDiagnostic, reportConfirmed, summarizeRun
 } from "../../scripts/jobs-playwright-lib.js";
 import targetsJson from "../../content/job-playwright-targets.json";
 
@@ -218,5 +220,70 @@ describe("helpers", () => {
     expect(targets.length).toBeGreaterThanOrEqual(1);
     expect(targets.some((t: { id: string }) => t.id === "yc-work-at-a-startup")).toBe(true);
     expect(targets.every((t: { enabled: boolean }) => t.enabled)).toBe(true);
+  });
+});
+
+describe("collector diagnostics", () => {
+  it("httpDiagnostic reports 401 as an actionable, secret-free token problem", () => {
+    /* Build the token-shaped fixture at runtime so the literal is never
+       committed (secret scanners flag it in the diff). */
+    const token = ["sbp", "fixturetoken0000000000"].join("_");
+    const jwt = ["eyJ", "fixturepayload0000000000000000"].join("");
+    const line = httpDiagnostic(401, { message: `Invalid token: ${token}`, authorization: `Bearer ${jwt}` });
+    expect(line).toContain("HTTP 401");
+    expect(line).toContain("SUPABASE_ACCESS_TOKEN");
+    expect(line).toContain("nothing was saved");
+    expect(line).not.toContain(token);
+    expect(line).not.toContain(jwt);
+  });
+
+  it("httpDiagnostic distinguishes rate limits, server errors and unreachable hosts", () => {
+    expect(httpDiagnostic(429, "")).toContain("rate-limited");
+    expect(httpDiagnostic(503, "upstream")).toContain("unavailable");
+    expect(httpDiagnostic(0, "fetch failed")).toContain("Could not reach");
+    expect(httpDiagnostic(400, "bad sql")).toContain("HTTP 400");
+  });
+
+  it("reportConfirmed requires rows returned by the database", () => {
+    expect(reportConfirmed([])).toBe(false);
+    expect(reportConfirmed(null)).toBe(false);
+    expect(reportConfirmed({})).toBe(false);
+    expect(reportConfirmed([{}])).toBe(false);
+    expect(reportConfirmed([{ external_id: "himalayas.app/jobs/1" }])).toBe(true);
+    expect(reportConfirmed([{ id: 12 }])).toBe(true);
+  });
+
+  it("summarizeRun never calls a 0-persisted run a success", () => {
+    const failed = summarizeRun({ targets: 3, extracted: 34, persisted: 0, targetErrors: 0, reportSaved: true, writeFailed: true, writeError: "HTTP 401" });
+    expect(failed.ok).toBe(false);
+    expect(failed.exitCode).toBe(1);
+    expect(failed.lines.join(" ")).toContain("0 persisted / 34 extracted");
+    expect(failed.lines.join(" ")).toContain("upsert failed");
+    expect(failed.lines.join(" ")).not.toMatch(/^✓/m);
+  });
+
+  it("summarizeRun counts partial persistence and missing report rows as failures", () => {
+    const partial = summarizeRun({ targets: 2, extracted: 10, persisted: 4, reportSaved: true });
+    expect(partial.ok).toBe(false);
+    expect(partial.problems.join(" ")).toContain("only 4 of 10");
+    const noReport = summarizeRun({ targets: 2, extracted: 10, persisted: 10, reportSaved: false, reportError: "HTTP 500" });
+    expect(noReport.ok).toBe(false);
+    expect(noReport.problems.join(" ")).toContain("run report not saved");
+  });
+
+  it("summarizeRun flags empty and all-failed runs, and passes a clean run", () => {
+    expect(summarizeRun({ targets: 2, extracted: 0, persisted: 0, reportSaved: true }).ok).toBe(false);
+    expect(summarizeRun({ targets: 2, extracted: 5, persisted: 5, targetErrors: 2, reportSaved: true }).ok).toBe(false);
+    const clean = summarizeRun({ targets: 2, extracted: 5, persisted: 5, targetErrors: 0, reportSaved: true });
+    expect(clean.ok).toBe(true);
+    expect(clean.exitCode).toBe(0);
+    expect(clean.lines.join(" ")).toContain("5 persisted / 5 extracted across 2 target(s)");
+  });
+
+  it("upsert SQL returns the saved rows so persistence can be verified", () => {
+    const job = { title: "Backend Eng", company: "Acme", location: "Pune", url: "https://j.example/1", description: "It's a job", postedAt: null, host: "j.example", extractedAt: "2026-09-22T00:00:00.000Z" };
+    const identified = { ...job, ...jobIdentity("j.example", "t1", job) };
+    expect(buildJobsUpsertSql([identified])).toContain("returning external_id");
+    expect(buildReportSql(buildReport([], Date.parse("2026-09-22T00:00:00Z")), Date.parse("2026-09-22T00:00:00Z"))).toContain("returning id");
   });
 });

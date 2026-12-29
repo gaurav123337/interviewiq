@@ -28,7 +28,83 @@ function renderCapture(overrides: Partial<Parameters<typeof PipelineManualCaptur
   return { props, ...render(<PipelineManualCapture {...props} />) };
 }
 
+const naukri = "https://www.naukri.com/job-listings-technical-lead-react-js-happiest-minds-technologies-bengaluru-12-to-16-years-141226005812";
+const field = (name: string) => screen.getByLabelText<HTMLInputElement | HTMLTextAreaElement>(`Manual capture ${name}`);
+const changeLink = (value: string) => fireEvent.change(screen.getByLabelText("Naukri or LinkedIn posting URL"), { target: { value } });
+
 describe("private manual capture for gated portals", () => {
+  it("suggests editable Naukri fields locally without treating the ID as a date or experience as a requirement", async () => {
+    const { props } = renderCapture();
+    await screen.findByText("Frontend Engineer · Acme · Bengaluru");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No portal access"));
+    try {
+      changeLink(`${naukri}?country=IN#remote`);
+      expect(field("title").value).toBe("Technical Lead React JS");
+      expect(field("employer").value).toBe("Happiest Minds Technologies");
+      expect(field("location").value).toBe("Bengaluru");
+      expect(screen.getByText(/12 to 16 years/)).toBeTruthy();
+      for (const name of ["country", "posting date", "description"]) expect(field(name).value).toBe("");
+      expect(screen.getByLabelText<HTMLInputElement>("Remote").checked).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(props.onSave).not.toHaveBeenCalled();
+      expect(props.onPreview).not.toHaveBeenCalled();
+      expect(props.onQueue).not.toHaveBeenCalled();
+      fireEvent.change(field("title"), { target: { value: "Technical Lead (React.js)" } });
+      changeLink(naukri);
+      expect(field("title").value).toBe("Technical Lead (React.js)");
+      fireEvent.click(screen.getByRole("button", { name: "Save private capture" }));
+      await waitFor(() => expect(props.onSave).toHaveBeenCalledWith({ url: naukri, title: "Technical Lead (React.js)", company: "Happiest Minds Technologies", location: "Bengaluru", remote: false }));
+    } finally { fetchSpy.mockRestore(); }
+  });
+
+  it("supports other roles and multi-word cities, adding experience only on request as editable text", async () => {
+    const { props } = renderCapture({ initialUrl: "https://naukri.com/job-listings-data-analyst-blue-river-new-delhi-2-to-5-years-0123456789/" });
+    await screen.findByText("Frontend Engineer · Acme · Bengaluru");
+    expect(field("title").value).toBe("Data Analyst");
+    expect(field("employer").value).toBe("Blue River");
+    expect(field("location").value).toBe("New Delhi");
+    fireEvent.change(field("description"), { target: { value: "Posting text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add experience to description" }));
+    expect(field("description").value).toBe("Posting text\n2 to 5 years");
+    fireEvent.change(field("description"), { target: { value: "Edited" } });
+    expect(field("description").value).toBe("Edited");
+    expect(props.onSave).not.toHaveBeenCalled();
+  });
+
+  it("reads LinkedIn's original slug but resets all details when the posting changes or becomes invalid", async () => {
+    const { props } = renderCapture({ initialUrl: naukri });
+    await screen.findByText("Frontend Engineer · Acme · Bengaluru");
+    fireEvent.change(field("country"), { target: { value: "IN" } });
+    fireEvent.change(field("posting date"), { target: { value: "2026-12-14" } });
+    fireEvent.change(field("description"), { target: { value: "Old posting" } });
+    fireEvent.click(screen.getByLabelText("Remote"));
+    changeLink("https://www.linkedin.com/jobs/view/senior-qa-engineer-at-blue-river-1234567890/?tracking=x");
+    expect(field("title").value).toBe("Senior QA Engineer");
+    expect(field("employer").value).toBe("Blue River");
+    for (const name of ["location", "country", "posting date", "description"]) expect(field(name).value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Remote").checked).toBe(false);
+    expect(screen.queryByText(/12 to 16 years/)).toBeNull();
+    changeLink("https://www.linkedin.com/jobs/view/987654321?title=fake-at-company");
+    expect(field("title").value).toBe("");
+    expect(field("employer").value).toBe("");
+    changeLink(naukri);
+    changeLink(naukri.replace("naukri.com", "naukri.com.invalid"));
+    expect(field("title").value).toBe("");
+    expect(field("employer").value).toBe("");
+    expect(props.onSave).not.toHaveBeenCalled();
+  });
+
+  it("leaves ambiguous words editable without inventing an employer", async () => {
+    renderCapture({ initialUrl: "https://naukri.com/job-listings-client-success-blue-river-pune-12345678" });
+    await screen.findByText("Frontend Engineer · Acme · Bengaluru");
+    expect(field("title").value).toBe("Client Success Blue River");
+    expect(field("employer").value).toBe("");
+    expect(field("location").value).toBe("Pune");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save private capture" }).disabled).toBe(true);
+    fireEvent.change(field("title"), { target: { value: "Client Success" } });
+    fireEvent.change(field("employer"), { target: { value: "Blue River" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save private capture" }).disabled).toBe(false);
+  });
   it("lists owner captures as user-provided and unverified with an original-posting link", async () => {
     renderCapture();
     expect(await screen.findByText("Frontend Engineer · Acme · Bengaluru")).toBeTruthy();

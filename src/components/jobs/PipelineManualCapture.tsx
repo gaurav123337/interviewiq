@@ -3,8 +3,21 @@ import type { ExactPostingPreview, ManualCapture, ManualCaptureInput, PipelineRu
 import { parseManualCaptureUrl } from "../../../supabase/functions/_shared/manualCaptureUrl";
 import { btnGhost, btnPrimary, btnSm, Chip } from "../ui";
 import { ExactPostingReview } from "./PipelineExactPosting";
+import { suggestManualCaptureFields } from "./manualCaptureHints";
 
 const EMPTY_FORM = { url: "", title: "", company: "", location: "", country: "", description: "", postedAt: "", remote: false };
+
+function targetKeyOf(rawUrl: string): string {
+  return parseManualCaptureUrl(rawUrl)?.url ?? "";
+}
+
+/* Fields start from the local slug hints (editable, never saved by themselves)
+   and reset whenever the link points at a different posting or becomes invalid,
+   so a previous posting's draft is never carried over. */
+function formForUrl(rawUrl: string) {
+  const hints = suggestManualCaptureFields(rawUrl);
+  return { ...EMPTY_FORM, url: rawUrl, title: hints.title, company: hints.employer, location: hints.location };
+}
 
 /** Private owner-scoped capture for gated portals. Details are user-provided
  *  and unverified; nothing is fetched from the portal and nothing is queued
@@ -19,7 +32,9 @@ export function PipelineManualCapture({ userId, bindingId, agentLabel, busy, can
   onQueue: (post: ExactPostingPreview, mode: "review" | "auto", approvalId: string) => Promise<PipelineRun | null>;
 }) {
   const id = useId();
-  const [form, setForm] = useState({ ...EMPTY_FORM, url: initialUrl ?? "" });
+  const [form, setForm] = useState(() => formForUrl(initialUrl ?? ""));
+  const [experience, setExperience] = useState(() => suggestManualCaptureFields(initialUrl ?? "").experience);
+  const lastUrlKey = useRef(targetKeyOf(initialUrl ?? ""));
   const [captures, setCaptures] = useState<ManualCapture[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -41,6 +56,20 @@ export function PipelineManualCapture({ userId, bindingId, agentLabel, busy, can
 
   const target = parseManualCaptureUrl(form.url);
   const update = (key: keyof typeof EMPTY_FORM) => (value: string | boolean) => { setForm(previous => ({ ...previous, [key]: value })); setFormError(null); setMessage(null); };
+  const updateUrl = (value: string) => {
+    const key = targetKeyOf(value);
+    setFormError(null); setMessage(null);
+    if (key === lastUrlKey.current) { setForm(previous => ({ ...previous, url: value })); return; }
+    lastUrlKey.current = key;
+    setExperience(suggestManualCaptureFields(value).experience);
+    setForm(formForUrl(value));
+    setPreview(null);
+  };
+  const addExperience = () => {
+    if (!experience) return;
+    setForm(previous => ({ ...previous, description: previous.description.trim() ? `${previous.description.trimEnd()}\n${experience}` : experience }));
+    setFormError(null); setMessage(null);
+  };
 
   async function save() {
     if (saving.current || busy) return;
@@ -78,9 +107,10 @@ export function PipelineManualCapture({ userId, bindingId, agentLabel, busy, can
     <p className="mt-1 text-sm text-fnt">Paste one direct Naukri or LinkedIn posting link and enter the details you see on the original site. The capture stays private to your account, is user-provided and unverified, and is never fetched by InterviewIQ. Saving or previewing never queues or submits an application.</p>
     <form className="mt-2 space-y-2" onSubmit={event => { event.preventDefault(); void save(); }}>
       <label htmlFor={`${id}-url`} className="block text-sm">Naukri or LinkedIn posting URL
-        <input id={`${id}-url`} className="inp mt-1 block w-full" type="url" required maxLength={2048} value={form.url} disabled={busy} onChange={event => update("url")(event.target.value)} />
+        <input id={`${id}-url`} className="inp mt-1 block w-full" type="url" required maxLength={2048} value={form.url} disabled={busy} onChange={event => updateUrl(event.target.value)} />
       </label>
       {form.url.trim() && !target && <p className="text-sm text-warn">Paste the direct link to one posting (linkedin.com/jobs/view/… or naukri.com/job-listings-…), not a search or listing page.</p>}
+      {!!experience && target && <p className="text-xs text-mut">From the link's own address only (nothing was fetched): <span className="font-semibold">{experience}</span>{(form.title || form.company) && " · the fields below are editable suggestions, not verified details that a portal confirmed."}</p>}
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="text-sm">Posting title<input className="inp mt-1 block w-full" aria-label="Manual capture title" maxLength={500} required value={form.title} disabled={busy} onChange={event => update("title")(event.target.value)} /></label>
         <label className="text-sm">Employer<input className="inp mt-1 block w-full" aria-label="Manual capture employer" maxLength={500} required value={form.company} disabled={busy} onChange={event => update("company")(event.target.value)} /></label>
@@ -90,6 +120,10 @@ export function PipelineManualCapture({ userId, bindingId, agentLabel, busy, can
         <label className="flex items-center gap-2 self-end text-sm"><input type="checkbox" checked={form.remote} disabled={busy} onChange={event => update("remote")(event.target.checked)} /> Remote</label>
       </div>
       <label className="block text-sm">Description (optional)<textarea className="inp mt-1 block min-h-20 w-full" aria-label="Manual capture description" maxLength={50000} value={form.description} disabled={busy} onChange={event => update("description")(event.target.value)} /></label>
+      {!!experience && target && <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={addExperience}>Add experience to description</button>
+        <span className="text-xs text-mut">Adds it as plain text you can edit. It is never treated as a requirement or a verified fact.</span>
+      </div>}
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className={btnGhost + btnSm} disabled={busy || !form.url.trim() || !form.title.trim() || !form.company.trim()}>Save private capture</button>
         <span className="text-xs text-mut">Nothing is fetched from the portal. Leave a field blank if you cannot see it; unknown values never pass a hard filter.</span>

@@ -4,7 +4,6 @@ import { aiReachable } from "../ai";
 import { aiTailorCoverLetter, aiTailorResume, atsCoverage, atsKeywordDrilldown, buildCoverLetter, buildResume, getApplyKit, jdKeywords, quantifiedClaims, saveApplyKit, type ApplyKit, type AtsKeywordRow } from "../services/applyKit";
 import { diffLines } from "../services/diff";
 import { matchJob } from "../services/jobs";
-import { markAppliedVia } from "../services/applyTrack";
 import { sourceLabel } from "../services/importJob";
 import { getDisplayCurrency } from "../services/currency";
 import { STORAGE_KEYS, storageGet, storageRemove, storageSet } from "../services/storage";
@@ -297,7 +296,7 @@ export const ResumeKitModal = memo(function ResumeKitModal({ job, profile, match
         {/* Primary actions */}
         <button
           className="rounded-xl border border-ok/30 bg-ok/10 px-3 py-2 text-[12px] font-bold text-ok transition-all hover:bg-ok/20"
-          onClick={() => { window.open(job.url || "#", "_blank", "noopener"); markAppliedVia(job.id, sourceLabel(job.source)); toast(`🔗 Opened ${sourceLabel(job.source)} — complete the application there`); }}
+          onClick={() => { window.open(job.url, "_blank", "noopener,noreferrer"); toast(`Complete the application on ${sourceLabel(job.source)}. Opening a link does not mark it applied.`); }}
         >
           🔗 Apply on {sourceLabel(job.source)}
         </button>

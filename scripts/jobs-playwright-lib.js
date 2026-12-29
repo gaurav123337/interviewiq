@@ -172,7 +172,8 @@ set title = excluded.title,
     url = excluded.url,
     description = excluded.description,
     skills = excluded.skills,
-    posted_at = excluded.posted_at;`;
+    posted_at = excluded.posted_at
+returning external_id;`;
 }
 
 /** Builds one jobs_fetch_reports row for the run (per-target detail; counts +
@@ -193,7 +194,72 @@ export function buildReport(perTarget, startedAt) {
 
 export function buildReportSql(report, startedAt) {
   return `insert into public.jobs_fetch_reports (ran_at, added, updated, total, per_source, errors)
-values (${sqlStr(new Date(startedAt).toISOString())}, ${Number(report.added) || 0}, 0, ${Number(report.total) || 0}, ${sqlStr(JSON.stringify(report.per_target))}::jsonb, ${sqlStr(JSON.stringify(report.errors))}::jsonb);`;
+values (${sqlStr(new Date(startedAt).toISOString())}, ${Number(report.added) || 0}, 0, ${Number(report.total) || 0}, ${sqlStr(JSON.stringify(report.per_target))}::jsonb, ${sqlStr(JSON.stringify(report.errors))}::jsonb)
+returning id;`;
+}
+
+/* --------------------------- run diagnostics --------------------------- */
+
+/** Removes anything token-shaped from a provider message before it is logged. */
+function safeDetail(body) {
+  const raw = typeof body === "string" ? body : JSON.stringify(body ?? "");
+  return raw
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/\b(sbp_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]{20,})\b/g, "[redacted]")
+    .replace(/[A-Za-z0-9_-]{32,}/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
+
+/** Turns a failed Supabase Management API response into one actionable,
+ *  secret-free line. Never claims success and never echoes the token. */
+export function httpDiagnostic(status, body) {
+  const code = Number(status) || 0;
+  const detail = safeDetail(body);
+  const suffix = detail ? ` (${detail})` : "";
+  if (code === 401 || code === 403) {
+    return `Supabase rejected the write (HTTP ${code}): SUPABASE_ACCESS_TOKEN is missing, expired or has no access to this project — nothing was saved${suffix}`;
+  }
+  if (code === 429) return `Supabase rate-limited the write (HTTP 429) — nothing was saved${suffix}`;
+  if (code >= 500) return `Supabase was unavailable (HTTP ${code}) — nothing was saved${suffix}`;
+  if (code === 0) return `Could not reach Supabase before a response — nothing was saved${suffix}`;
+  return `Supabase request failed (HTTP ${code}) — nothing was saved${suffix}`;
+}
+
+/** True only when the database acknowledged the write by returning a saved row.
+ *  A SQL call that resolved without rows does not count as persisted. */
+export function reportConfirmed(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return false;
+  return rows.some(row => row && (row.id !== undefined && row.id !== null || row.external_id !== undefined && row.external_id !== null));
+}
+
+/** Truthful end-of-run summary. Counts come from what the database returned,
+ *  never from the input array length. `persisted` is the number of rows the
+ *  upsert acknowledged; an empty collection is a failure, and a run without a
+ *  confirmed report row is not a success. */
+export function summarizeRun(input) {
+  const targets = Number(input?.targets) || 0;
+  const extracted = Number(input?.extracted) || 0;
+  const persisted = Number(input?.persisted) || 0;
+  const targetErrors = Number(input?.targetErrors) || 0;
+  const reportSaved = input?.reportSaved === true;
+  const writeFailed = input?.writeFailed === true;
+  const lines = [];
+  const problems = [];
+
+  if (writeFailed) problems.push(`upsert failed: ${input?.writeError || "database did not confirm the write"}`);
+  else if (extracted > 0 && persisted === 0) problems.push("no collected rows were persisted");
+  else if (persisted > 0 && persisted < extracted) problems.push(`only ${persisted} of ${extracted} collected rows were persisted`);
+  if (!reportSaved) problems.push(`run report not saved${input?.reportError ? `: ${input.reportError}` : ""}`);
+  if (targetErrors > 0) problems.push(`${targetErrors} of ${targets} target(s) reported an error`);
+  if (targets > 0 && extracted === 0 && targetErrors === 0) problems.push("selector drift suspected: every target loaded but 0 postings matched");
+
+  const ok = problems.length === 0 && persisted > 0;
+  lines.push(`${persisted} persisted / ${extracted} extracted across ${targets} target(s)`);
+  if (persisted === 0 && extracted === 0) lines.push("Nothing was saved to public.jobs.");
+  if (problems.length) lines.push(`Run did not complete cleanly: ${problems.join("; ")}.`);
+  return { ok, exitCode: ok ? 0 : 1, extracted, persisted, reportSaved, problems, lines };
 }
 
 /* ------------------------------ helpers ------------------------------ */

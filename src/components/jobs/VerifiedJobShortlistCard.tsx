@@ -6,6 +6,7 @@ import { getJobFeedStatus, type JobFeedStatus } from "../../services/jobs";
 import { parseGreenhousePostingUrl } from "../../../supabase/functions/_shared/greenhousePostingUrl";
 import { btnGhost, btnPrimary, btnSm, cardCls } from "../ui";
 import { matchReason } from "./PipelineExactPosting";
+import { decisionStaleness, partitionShortlist } from "./shortlistView";
 
 const FEED_LABELS: Record<JobFeedStatus["state"], string> = {
   healthy: "Healthy", empty: "No jobs returned", failed: "Last refresh failed", stale: "Stale", unknown: "No confirmed refresh"
@@ -15,11 +16,15 @@ function postingIdentity(item: VerifiedJobMatch) {
   return item.job.source === "greenhouse" ? parseGreenhousePostingUrl(item.job.jobUrl) : null;
 }
 
-function MatchRows({ items, onReview }: { items: VerifiedJobMatch[]; onReview: (url: string) => void }) {
+function MatchRows({ items, movedToReview, onReview, onMoveToReview }: {
+  items: VerifiedJobMatch[]; movedToReview: Record<string, boolean>;
+  onReview: (url: string) => void; onMoveToReview: (id: string, moved: boolean) => void;
+}) {
   return <ul className="space-y-2">
     {items.map(item => {
       const { id, job, state, reason } = item;
       const posting = postingIdentity(item);
+      const moved = state === "rejected" && movedToReview[id] === true;
       const exactUrl = state !== "rejected" ? posting?.url : undefined;
       const capability = postingCapabilityLabel(job.source ?? "", job.jobUrl, state === "rejected");
       return <li className="rounded-lg border border-line/10 p-3" key={id}>
@@ -30,8 +35,11 @@ function MatchRows({ items, onReview }: { items: VerifiedJobMatch[]; onReview: (
         {!!item.matched.length && <p className="text-sm">Matched: {item.matched.map(group => group.join(" or ")).join(", ")}</p>}
         {item.missing.length > 0 && <p className="text-sm">Missing or unconfirmed: {item.missing.map(group => group.join(" or ")).join(", ")}</p>}
         {reason && <p className="text-sm text-warn">{matchReason(reason)}</p>}
-        <div className="mt-2 flex gap-2">
+        {moved && <p className="text-xs text-mut">Moved to manual review for this session · Still a rejected match · No approval or submission is authorized.</p>}
+        <div className="mt-2 flex flex-wrap gap-2">
           {exactUrl && <button type="button" className={btnPrimary + btnSm} onClick={() => onReview(exactUrl)}>Review this posting</button>}
+          {state === "rejected" && !moved && <button type="button" className={btnGhost + btnSm} onClick={() => onMoveToReview(id, true)}>Move to manual review</button>}
+          {moved && <button type="button" className={btnGhost + btnSm} onClick={() => onMoveToReview(id, false)}>Return to rejected</button>}
           <a className={btnGhost + btnSm} href={job.jobUrl} target="_blank" rel="noopener noreferrer">View original posting</a>
         </div>
       </li>;
@@ -54,6 +62,10 @@ export function VerifiedJobShortlistCard({ userId, canDiscover, matchRevision, o
   const [savedError, setSavedError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Deliberate, session-only move of a rejected item into manual review. */
+  const [movedToReview, setMovedToReview] = useState<Record<string, boolean>>({});
+  /** Current confirmed revisions, used only to flag a stale decision. */
+  const [current, setCurrent] = useState<{ profile: number | null; settings: number | null }>({ profile: null, settings: null });
 
   useEffect(() => {
     if (getCloudState().user?.id !== userId) return;
@@ -69,17 +81,26 @@ export function VerifiedJobShortlistCard({ userId, canDiscover, matchRevision, o
   useEffect(() => {
     const client = api.current;
     if (!client) return;
-    let current = true;
+    let live = true;
     setError(null); setResult(null); setStatus(null);
     if (canDiscover) void client.listVerifiedShortlist().then(data => {
-      if (current && api.current === client) setResult(data);
+      if (live && api.current === client) setResult(data);
     }, failure => {
-      if (current && api.current === client) setError(pipelineErrorMessage(failure));
+      if (live && api.current === client) setError(pipelineErrorMessage(failure));
+    });
+    /* A stale decision is shown, not hidden: compare the revisions the
+       shortlist was scored with against the currently confirmed ones. A
+       failed read leaves the revisions unknown (no stale claim). */
+    if (canDiscover) void Promise.all([
+      client.getProfile().catch(() => null),
+      client.getSettings().catch(() => null)
+    ]).then(([profile, settings]) => {
+      if (live && api.current === client) setCurrent({ profile: profile?.revision ?? null, settings: settings?.revision ?? null });
     });
     void getJobFeedStatus().then(data => {
-      if (current && api.current === client) setStatus(data);
+      if (live && api.current === client) setStatus(data);
     });
-    return () => { current = false; };
+    return () => { live = false; };
   }, [userId, canDiscover, matchRevision, refresh]);
 
   async function save() {
@@ -99,9 +120,14 @@ export function VerifiedJobShortlistCard({ userId, canDiscover, matchRevision, o
     }
   }
 
-  const shortlisted = result?.items.filter(item => item.state === "shortlist") ?? [];
-  const needsReview = result?.items.filter(item => item.state === "needs_review") ?? [];
-  const rejected = result?.items.filter(item => item.state === "rejected") ?? [];
+  const view = partitionShortlist(result?.items ?? [], movedToReview);
+  const shortlisted = view.shortlisted, needsReview = view.needsReview, rejected = view.rejected;
+  const staleness = result ? decisionStaleness(result, current.profile, current.settings) : { stale: false, profile: false, settings: false };
+  const moveToReview = (id: string, moved: boolean) => setMovedToReview(previous => {
+    const next = { ...previous };
+    if (moved) next[id] = true; else delete next[id];
+    return next;
+  });
   return <section className={`${cardCls} mt-5 space-y-4 p-5`} aria-label="Verified shortlist">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-lg font-bold">Verified shortlist</h3>
@@ -114,17 +140,20 @@ export function VerifiedJobShortlistCard({ userId, canDiscover, matchRevision, o
     {result?.state === "unavailable" && <p className="text-sm text-warn">The public job feed is unavailable. No match or submission was inferred.</p>}
     {result?.state === "setup_required" && <p className="text-sm text-warn">Confirm your skills and save your role and location preferences in Application setup to see verified matches.</p>}
     {result?.state === "ready" && <>
+      {staleness.stale && <p role="status" className="rounded-lg border border-warn/30 bg-warn/10 p-2 text-sm text-warn">
+        These decisions are stale: {staleness.profile ? "your confirmed profile changed" : "your saved preferences changed"} after this shortlist was scored. Refresh the shortlist to score again. A stale decision never authorizes approval or submission.
+      </p>}
       <p className="text-xs text-mut">Scanned {result.scanned} recent public {result.scanned === 1 ? "posting" : "postings"}{result.hasMore ? " · Other postings were not shown in this window" : ""}.</p>
       <section aria-label="Shortlist" className="space-y-2">
         <h4 className="font-bold">Shortlist ({shortlisted.length})</h4>
-        {shortlisted.length ? <MatchRows items={shortlisted} onReview={onReview} /> : <p className="text-sm text-mut">No verified matches in the scanned window.</p>}
+        {shortlisted.length ? <MatchRows items={shortlisted} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} /> : <p className="text-sm text-mut">No verified matches in the scanned window.</p>}
       </section>
       <section aria-label="Needs review" className="space-y-2">
         <h4 className="font-bold">Needs review ({needsReview.length})</h4>
-        {!!needsReview.length && <MatchRows items={needsReview} onReview={onReview} />}
+        {!!needsReview.length && <MatchRows items={needsReview} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} />}
       </section>
       <details className="space-y-2"><summary className="cursor-pointer font-bold">Rejected ({rejected.length})</summary>
-        <MatchRows items={rejected} onReview={onReview} />
+        <MatchRows items={rejected} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} />
       </details>
     </>}
     <section aria-label="Job source freshness" className="space-y-1 border-t border-line/10 pt-3">

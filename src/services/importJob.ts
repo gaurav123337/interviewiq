@@ -1,13 +1,16 @@
 /* Phase 2 — platform job import (Lane B: user-directed public URLs).
-   The user pastes a job link from Naukri / LinkedIn / Indeed / anywhere;
-   we fetch ONLY the public posting page at their direction, normalize it
-   into a JobPosting the existing matcher + feed can consume, and hand the
-   apply back to the platform's own page. Never login-gated data, never
-   automated submissions, no credential storage. The core here is pure and
-   testable; network lives behind a small injectable fetcher. */
+   The user pastes a job link from a supported public portal host; we fetch
+   ONLY the public posting page at their direction, normalize it into a
+   JobPosting the existing matcher + feed can consume, and hand the apply
+   back to the platform's own page. Unsupported hosts and gated portals
+   (LinkedIn, Naukri) are never fetched: they fail closed and offer manual
+   entry. Never login-gated data, never automated submissions, no credential
+   storage. The core here is pure and testable; network lives behind a small
+   injectable fetcher. */
 
 import type { JobPosting } from "../types";
 import { needsGreenhouseExactReview, parseGreenhousePostingUrl } from "../../supabase/functions/_shared/greenhousePostingUrl";
+import { isSupportedImportUrl } from "../../supabase/functions/_shared/importHosts";
 import { parseManualCaptureUrl } from "../../supabase/functions/_shared/manualCaptureUrl";
 import { extractSkillNames } from "./resume";
 /* the pure extraction/robots helpers are shared with the import-job edge
@@ -252,6 +255,10 @@ export type ImportListOutcome =
 const exactReviewRequired = { ok: false, reason: "blocked", message: "Use Jobs → Application setup → Review one exact posting for this Greenhouse link. No page was fetched or queued." } as const;
 const manualCaptureRequired = (portal: "linkedin" | "naukri") => ({ ok: false, reason: "blocked", manualCapture: true as const,
   message: `InterviewIQ does not fetch ${portal === "naukri" ? "Naukri" : "LinkedIn"} postings. Use Jobs → Application setup → Private manual capture for Naukri or LinkedIn to enter the details yourself. No page was fetched or queued.` } as const);
+/** Same host policy the edge function enforces, checked before any fetch so
+ *  the browser never contacts an unsupported destination either. */
+export const unsupportedHostRequired = { ok: false, reason: "blocked", unsupportedHost: true as const,
+  message: "This link is not from a supported public job portal, so InterviewIQ did not fetch it. Open the posting in your browser and paste the details, or use a supported Greenhouse, Lever, Ashby, Workday or public board link." } as const;
 
 export async function importFromUrl(rawUrl: string, fetcher: (u: string) => Promise<Response> = (u) => fetch(u, { credentials: "omit", redirect: "error" })): Promise<ImportOutcome> {
   if (needsGreenhouseExactReview(rawUrl)) return exactReviewRequired;
@@ -259,6 +266,7 @@ export async function importFromUrl(rawUrl: string, fetcher: (u: string) => Prom
   if (gated) return manualCaptureRequired(gated.portal);
   const platform = platformFromUrl(rawUrl);
   if (!platform) return { ok: false, reason: "invalid-url", message: "Enter a valid job URL (https://…)" };
+  if (!isSupportedImportUrl(rawUrl)) return unsupportedHostRequired;
   let allows = true;
   try {
     const robotsUrl = new URL("/robots.txt", rawUrl).toString();
@@ -309,6 +317,7 @@ export async function importFromUrlWithFallback(rawUrl: string, ctx: { supabaseU
   if (gated) return manualCaptureRequired(gated.portal);
   const platform = platformFromUrl(rawUrl);
   if (!platform) return { ok: false, reason: "invalid-url", message: "Enter a valid job URL (https://…)" };
+  if (!isSupportedImportUrl(rawUrl)) return unsupportedHostRequired;
   /* Try the edge function: prefer user token, fall back to anon key */
   const auth = ctx.token || ctx.anonKey;
   if (ctx.supabaseUrl && auth) {
@@ -319,6 +328,11 @@ export async function importFromUrlWithFallback(rawUrl: string, ctx: { supabaseU
         body: JSON.stringify({ url: rawUrl })
       });
       const body = await res.json().catch(() => ({}));
+      /* A blocked/unsupported destination fails closed: no client fallback
+         may retry an unsupported host or a portal that refused access. */
+      if (body?.manualCapture === true) return manualCaptureRequired(body.portal === "naukri" ? "naukri" : "linkedin");
+      if (body?.unsupportedHost === true) return unsupportedHostRequired;
+      if ([403, 422].includes(res.status)) return { ok: false, reason: "blocked", message: typeof body?.error === "string" ? body.error : "This link could not be imported — open it manually instead." };
       if (res.ok && body?.ok) {
         // Listing page: multiple jobs returned
         if (body.listing && Array.isArray(body.jobs)) {
@@ -333,7 +347,7 @@ export async function importFromUrlWithFallback(rawUrl: string, ctx: { supabaseU
       }
     } catch { /* edge function unreachable — fall through to direct */ }
   }
-  // Client-side fallback: single job
+  // Client-side fallback: single job (the host allowlist was already checked)
   const result = await importFromUrl(rawUrl, ctx.fetcher);
   if (result.ok) return { ok: true, jobs: [result.job], listing: false };
   return result;
