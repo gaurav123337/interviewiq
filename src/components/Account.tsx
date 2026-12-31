@@ -12,7 +12,7 @@ import { cloudDeleteMyAccount, cloudDownloadMyData, cloudSignOut, cloudSyncNow, 
 import { clearServerEntitlement } from "../services/entitlement";
 import { STORAGE_KEYS } from "../services/storage";
 import { toast } from "../toast";
-import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "./ui";
+import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip, CollapseButton, CollapsibleBody, CollapsibleCard, panelBodyId, useCollapsed } from "./ui";
 
 export function Account() {
   const { state, nav, resetAll } = useApp();
@@ -85,6 +85,7 @@ export function Account() {
   const email = cloud.user?.email ?? null;
   const provider = cloud.user?.app_metadata?.provider as string | undefined;
   const avatarLetter = (email ?? "?").charAt(0).toUpperCase();
+  const [profileOpen, toggleProfile] = useCollapsed("account.profile");
 
   return (
     <div className="anim-view mx-auto max-w-[860px]">
@@ -109,40 +110,43 @@ export function Account() {
               {!email && !isCloudConfigured() && <Chip>LOCAL ONLY</Chip>}
               {!email && isCloudConfigured() && <Chip>LOCAL — CLOUD OFF</Chip>}
             </div>
-            <p className="mt-0.5 text-[13px] text-mut">
-              {email
-                ? provider && provider !== "email"
-                  ? `Signed in with ${provider} · your progress syncs to the cloud`
-                  : "Signed in · your progress syncs to the cloud"
-                : "You're using InterviewIQ fully offline — nothing leaves this device unless you sign in."}
-            </p>
           </div>
-          {email && (
-            <div className="flex flex-wrap gap-2">
-              <button className={btnGhost + btnSm} onClick={async () => { await cloudSyncNow(); toast("☁️ Synced"); }} disabled={cloud.syncing}>
-                {cloud.syncing ? <><span className="spinner" />Syncing…</> : "🔄 Sync now"}
-              </button>
-              <button className={btnDanger + btnSm} onClick={signOut}>
-                Sign out
-              </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {email && (
+              <>
+                <button className={btnGhost + btnSm} onClick={async () => { await cloudSyncNow(); toast("☁️ Synced"); }} disabled={cloud.syncing}>
+                  {cloud.syncing ? <><span className="spinner" />Syncing…</> : "🔄 Sync now"}
+                </button>
+                <button className={btnDanger + btnSm} onClick={signOut}>
+                  Sign out
+                </button>
+              </>
+            )}
+            <CollapseButton open={profileOpen} onToggle={toggleProfile} label="Profile" controls={panelBodyId("account.profile")} />
+          </div>
+        </div>
+        <CollapsibleBody id={panelBodyId("account.profile")} open={profileOpen}>
+          <p className="mt-2 text-[13px] text-mut">
+            {email
+              ? provider && provider !== "email"
+                ? `Signed in with ${provider} · your progress syncs to the cloud`
+                : "Signed in · your progress syncs to the cloud"
+              : "You're using InterviewIQ fully offline — nothing leaves this device unless you sign in."}
+          </p>
+          {!email && isCloudConfigured() && (
+            <div className="mt-4 rounded-xl border border-acc1/30 bg-acc1/10 px-4 py-3 text-[13px] text-ink">
+              Sign in to back up your sessions, streaks and drill progress across devices — or keep everything local.{" "}
+              <button className="font-bold text-acctxt underline" onClick={() => nav("settings")}>Cloud settings →</button>
             </div>
           )}
-        </div>
-        {!email && isCloudConfigured() && (
-          <div className="mt-4 rounded-xl border border-acc1/30 bg-acc1/10 px-4 py-3 text-[13px] text-ink">
-            Sign in to back up your sessions, streaks and drill progress across devices — or keep everything local.{" "}
-            <button className="font-bold text-acctxt underline" onClick={() => nav("settings")}>Cloud settings →</button>
-          </div>
-        )}
+        </CollapsibleBody>
       </section>
 
       {/* plan card */}
-      <section className={`${cardCls} mt-4 p-6`}>
-        <div className="mb-3 flex items-center gap-2">
-          <h2 className="text-[16px] font-extrabold">💎 Plan</h2>
+      <CollapsibleCard id="account.plan" label="Plan" className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+        title={<><h2 className="text-[16px] font-extrabold">💎 Plan</h2>
           {tier === "pro" ? <Chip tone="ok">PRO</Chip> : <Chip>FREE</Chip>}
-          {!proGated && <Chip tone="acc">UNLIMITED</Chip>}
-        </div>
+          {!proGated && <Chip tone="acc">UNLIMITED</Chip>}</>}>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Stat label="Sessions this month" value={String(usage.sessions)} />
           <Stat label="AI calls today" value={String(usage.aiToday)} />
@@ -157,11 +161,11 @@ export function Account() {
             You have full access. Pro features (hints, reference solutions, UI component bank) are unlocked.
           </p>
         )}
-      </section>
+      </CollapsibleCard>
 
       {/* progress card */}
-      <section className={`${cardCls} mt-4 p-6`}>
-        <h2 className="mb-3 text-[16px] font-extrabold">📈 Progress</h2>
+      <CollapsibleCard id="account.progress" label="Progress" className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">📈 Progress</h2>}>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Completed sessions" value={String(sessions.length)} />
           <Stat label="Current streak" value={`${st.current} 🔥`} sub={`longest ${st.longest}`} />
@@ -172,11 +176,11 @@ export function Account() {
           <button className={btnGhost + btnSm} onClick={() => nav("progress")}>Full progress dashboard →</button>
           <button className={btnGhost + btnSm} onClick={() => nav("history")}>Session history →</button>
         </div>
-      </section>
+      </CollapsibleCard>
 
       {/* coach usage card */}
-      <section className={`${cardCls} mt-4 p-6`}>
-        <h2 className="mb-3 text-[16px] font-extrabold">🤖 AI Coach usage</h2>
+      <CollapsibleCard id="account.coach" label="AI Coach usage" className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">🤖 AI Coach usage</h2>}>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Discussions saved" value={String(coach.length)} />
           <Stat label="This week" value={String(coachStats.thisWeek)} />
@@ -186,11 +190,11 @@ export function Account() {
         <div className="mt-4 flex flex-wrap gap-2">
           <button className={btnGhost + btnSm} onClick={() => nav("history")}>Read past discussions →</button>
         </div>
-      </section>
+      </CollapsibleCard>
 
       {/* data card */}
-      <section className={`${cardCls} mt-4 p-6`}>
-        <h2 className="mb-1 text-[16px] font-extrabold">🗂️ Your data</h2>
+      <CollapsibleCard id="account.data" label="Your data" className={`${cardCls} mt-4 p-6`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">🗂️ Your data</h2>}>
         <p className="mb-4 text-[12.5px] text-mut">
           Everything lives in your browser (IndexedDB/localStorage) and mirrors to the cloud when you're signed in.
         </p>
@@ -210,12 +214,12 @@ export function Account() {
             This erases all sessions, progress and settings from this device. If you're signed in, your cloud copy survives — you can restore it by signing in again.
           </p>
         )}
-      </section>
+      </CollapsibleCard>
 
       {/* danger zone — account deletion (signed-in only) */}
       {email && (
-        <section className={`${cardCls} mt-4 border-bad/30 p-6`}>
-          <h2 className="mb-1 text-[16px] font-extrabold text-bad">⚠️ Danger zone</h2>
+        <CollapsibleCard id="account.danger" label="Danger zone" className={`${cardCls} mt-4 border-bad/30 p-6`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[16px] font-extrabold text-bad">⚠️ Danger zone</h2>}>
           <p className="mb-4 text-[12.5px] text-mut">
             Permanently delete your cloud account and all synced data. Payment history is kept (anonymised) for accounting; your local device copy survives unless you also clear it.
           </p>
@@ -229,7 +233,7 @@ export function Account() {
           ) : (
             <button className={btnDanger + btnSm} onClick={() => setConfirmDelete(true)}>🗑️ Delete account…</button>
           )}
-        </section>
+        </CollapsibleCard>
       )}
 
       <div className="pb-4 pt-6 text-center text-[12px] text-fnt">

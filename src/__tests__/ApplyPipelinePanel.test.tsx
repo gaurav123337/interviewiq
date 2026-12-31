@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PipelineAgent, PipelineAnswer, PipelineClient, PipelineProfile, PipelineQuestion, PipelineRun, PipelineSession, PipelineSettingsRecord, PipelineTask } from "../services/applyPipeline";
 const state = vi.hoisted(() => ({
   user: { id: "account-a" } as { id: string } | null,
@@ -499,5 +499,24 @@ describe("integrated customer pipeline", () => {
     expect(screen.getByText(/Submitted · confirmation observed · Confirmed/)).toBeTruthy();
     expect(screen.getByText(/Unverified · do not retry blindly · Confirmed/)).toBeTruthy();
     expect(screen.getByText("Processing ended · inspect task outcomes")).toBeTruthy();
+  });
+  it("collapses and expands the task timeline and each run without losing controls", async () => {
+    await openPanel(); await selectAgent();
+    const timeline = screen.getByRole("region", { name: "Pipeline task timeline" });
+    const collapse = within(timeline).getByRole("button", { name: "Collapse Task timeline" });
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(collapse);
+    expect(within(timeline).getByRole("button", { name: "Expand Task timeline" }).getAttribute("aria-expanded")).toBe("false");
+    // The run rows stay mounted but hidden, and the section region still exists.
+    expect(screen.getByRole("region", { name: "Pipeline task timeline" })).toBeTruthy();
+    fireEvent.click(within(timeline).getByRole("button", { name: "Expand Task timeline" }));
+    expect(within(timeline).getByText("Queued · waiting for worker")).toBeTruthy();
+
+    const runLabel = `${new Date(now).toLocaleString()} run`;
+    fireEvent.click(within(timeline).getByRole("button", { name: `Collapse ${runLabel}` }));
+    expect(within(timeline).getByRole("button", { name: `Expand ${runLabel}` }).getAttribute("aria-expanded")).toBe("false");
+    expect(within(timeline).getByRole("button", { name: "Collapse Task timeline" })).toBeTruthy();
+    fireEvent.click(within(timeline).getByRole("button", { name: `Expand ${runLabel}` }));
+    expect(within(timeline).getByText(/Synthetic role A/)).toBeTruthy();
   });
 });

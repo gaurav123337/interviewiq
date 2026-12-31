@@ -9,7 +9,7 @@ import { exportMd } from "../services/report";
 import { earnCertificate } from "../services/certificates";
 import { makeSavedSession } from "../services/session";
 import { encodeSharePayload } from "./ShareView";
-import { btnGhost, btnOk, btnPrimary, btnSm, cardCls, Chip, KpNeutral, ProgressBar, ScoreBadge } from "./ui";
+import { btnGhost, btnOk, btnPrimary, btnSm, cardCls, Chip, CollapsibleCard, KpNeutral, ProgressBar, ScoreBadge } from "./ui";
 import { DiagnosticResults } from "./DiagnosticResults";
 import { CertificateView } from "./Certificate";
 
@@ -126,8 +126,8 @@ export function Results() {
 
       {/* breakdown grid */}
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className={`${cardCls} p-5`}>
-          <h3 className="text-[16px] font-extrabold">📡 Category breakdown</h3>
+        <CollapsibleCard id="results.categories" label="Category breakdown" className={`${cardCls} p-5`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+          title={<h3 className="text-[16px] font-extrabold">📡 Category breakdown</h3>}>
           <p className="mb-3 text-[13px] text-mut">Where you're strong and where to focus next.</p>
           <Radar cats={agg.cats} />
           <div className="mt-4 space-y-2.5">
@@ -142,10 +142,10 @@ export function Results() {
             ))}
             {!agg.cats.length && <p className="text-[13px] text-fnt">No categories yet.</p>}
           </div>
-        </div>
+        </CollapsibleCard>
 
-        <div className={`${cardCls} p-5`}>
-          <h3 className="text-[16px] font-extrabold">🧠 What to study next</h3>
+        <CollapsibleCard id="results.studyNext" label="What to study next" className={`${cardCls} p-5`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+          title={<h3 className="text-[16px] font-extrabold">🧠 What to study next</h3>}>
           <p className="mb-3 text-[13px] text-mut">Topics you missed most often, straight from the question bank.</p>
           <div className="flex flex-wrap gap-2">
             {topics.length ? topics.map(t => <KpNeutral key={t}>{t}</KpNeutral>)
@@ -160,7 +160,7 @@ export function Results() {
             )}
           </div>
           <button className={`${btnPrimary} ${btnSm} mt-5`} onClick={practiceWeakTopics}>🔁 Practice these topics</button>
-        </div>
+        </CollapsibleCard>
       </div>
 
       {/* per-question review */}
@@ -211,8 +211,8 @@ const ROUND_TIPS: Record<string, string> = {
 
 function RoundBreakdown({ cats }: { cats: CatStat[] }) {
   return (
-    <div className={`${cardCls} mt-5 p-5`}>
-      <h3 className="text-[16px] font-extrabold">🎯 Round breakdown</h3>
+    <CollapsibleCard id="results.roundBreakdown" label="Round breakdown" className={`${cardCls} mt-5 p-5`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+      title={<h3 className="text-[16px] font-extrabold">🎯 Round breakdown</h3>}>
       <p className="mb-4 text-[13px] text-mut">How you performed in each interview round.</p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {cats.map(c => {
@@ -231,7 +231,7 @@ function RoundBreakdown({ cats }: { cats: CatStat[] }) {
           );
         })}
       </div>
-    </div>
+    </CollapsibleCard>
   );
 }
 

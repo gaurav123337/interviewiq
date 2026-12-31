@@ -6,7 +6,7 @@ import { useApp } from "../store";
 import { listBank, practiceDeck, removeFromBank, weakestBankEntries, type BankEntry } from "../services/questionBank";
 import { getSrs, learnedCount, practiceForRound, rate, type DrillCard, type Rating } from "../services/drill";
 import { toast } from "../toast";
-import { btnGhost, btnPrimary, btnSoft, btnSm, cardCls, Chip, FilterChip, KpNeutral } from "./ui";
+import { btnGhost, btnPrimary, btnSoft, btnSm, cardCls, Chip, CollapsibleCard, FilterChip, KpNeutral } from "./ui";
 
 /* per-card thinking time in the timed session */
 const THINK_SECONDS = 45;
@@ -148,19 +148,17 @@ export function Bank() {
       )}
 
       {/* personal bank — questions you recorded from real interview rounds */}
-      <div className={`${cardCls} mt-6 overflow-hidden`}>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line/10 p-5">
-          <div>
+      <CollapsibleCard id="bank.personal" label="My question bank" className={`${cardCls} mt-6 overflow-hidden`} headerClassName="flex flex-wrap items-center justify-between gap-3 border-b border-line/10 p-5"
+        title={<div>
             <h2 className="text-[16px] font-extrabold">📚 My question bank ({bank.length})</h2>
             <p className="mt-0.5 text-[12px] text-mut">Every question you record in an interview round (Jobs → Rounds) lands here — practice the ones you struggled with, or drill everything.</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+          </div>}
+        actions={<div className="flex flex-wrap gap-2">
             <button className={btnSoft + btnSm} disabled={!bank.length} onClick={() => startDeck({})}>🎯 Practice all</button>
             <button className={btnPrimary + btnSm} disabled={!weakCount} onClick={() => startDeck({ weakest: true })} title={`${weakCount} question${weakCount === 1 ? "" : "s"} from failed/⭐⭐ rounds`}>
               🎯 Practice weakest{weakCount > 0 ? ` (${weakCount})` : ""}
             </button>
-          </div>
-        </div>
+          </div>}>
         <div className="p-5">
           <label className="mb-3 inline-flex cursor-pointer items-center gap-2 text-[12.5px] font-bold">
             <input type="checkbox" className="h-4 w-4 accent-[#6366f1]" checked={weakOnly} onChange={e => setWeakOnly(e.target.checked)} />
@@ -273,7 +271,7 @@ export function Bank() {
             </ul>
           )}
         </div>
-      </div>
+      </CollapsibleCard>
 
       {shown.length ? (
         <div className="space-y-3">

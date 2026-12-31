@@ -9,7 +9,7 @@ import {
   VERDICT_META, deleteJdScan, listJdScans, matchScan, saveJdScan, scanResumeAgainstJd
 } from "../../services/jobs";
 import { FIELDS, LEVELS } from "../../data";
-import { btnPrimary, cardCls, Chip } from "../ui";
+import { btnPrimary, cardCls, Chip, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 import { toast } from "../../toast";
 
 /* verdict tone → text color (mirrors MatchFeedCard / VERDICT_META tones) */
@@ -52,17 +52,22 @@ export function JdScanCard({ profile, locked, onAddSkill, onUpgrade, onGapPlan }
 
   const fieldName = active ? (FIELDS.find(f => f.id === active.detected.fieldId)?.name ?? active.detected.fieldId) : "";
   const levelName = active ? (LEVELS.find(l => l.id === active.detected.levelId)?.name ?? "") : "";
+  const [open, toggle] = useCollapsed("jobs.jdScan");
 
   return (
     <div className={`${cardCls} mt-5 p-5`}>
-      <div>
-        <h3 className="text-[14.5px] font-extrabold">🔎 Scan a job description</h3>
-        <p className="mt-0.5 text-[11.5px] text-fnt">
-          Paste any posting — your resume is scored against it with the same verdict the feed uses, so you can check a specific role before you apply.
-          {profile ? "" : " Add your career profile above first."}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-[14.5px] font-extrabold">🔎 Scan a job description</h3>
+          <p className="mt-0.5 text-[11.5px] text-fnt">
+            Paste any posting — your resume is scored against it with the same verdict the feed uses, so you can check a specific role before you apply.
+            {profile ? "" : " Add your career profile above first."}
+          </p>
+        </div>
+        <CollapseButton open={open} onToggle={toggle} label="Scan a job description" controls={panelBodyId("jobs.jdScan")} />
       </div>
 
+      <CollapsibleBody id={panelBodyId("jobs.jdScan")} open={open}>
       <div className="mt-3">
         <textarea
           className="inp min-h-[104px] w-full resize-y text-[13px]"
@@ -155,6 +160,7 @@ export function JdScanCard({ profile, locked, onAddSkill, onUpgrade, onGapPlan }
           ))}
         </div>
       )}
+      </CollapsibleBody>
     </div>
   );
 }

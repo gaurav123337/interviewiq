@@ -4,7 +4,7 @@
    only until every service behind it is scoped to the signed-in user. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cardCls, btnGhost, btnOk, btnPrimary, btnSm, Chip } from "../ui";
+import { cardCls, btnGhost, btnOk, btnPrimary, btnSm, Chip, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 import { APPLY_SITES, engineCommands, exportProfileJson } from "../../services/autoApply";
 import { requestRunNow, fetchRunStatus, getApplyConfig, type ApplyMode, type RunLifecycle } from "../../services/jobSites";
 import JobSitesPanel from "./JobSitesPanel";
@@ -26,6 +26,7 @@ export function AutoApplyCard({ locked, isAdmin, onUpgrade }: {
   onUpgrade: () => void;
 }) {
   const [openSite, setOpenSite] = useState<string | null>(null);
+  const [open, toggle] = useCollapsed("jobs.autoApply");
   const active = isAdmin || !locked;
   const [userId, setUserId] = useState(() => getCloudState().user?.id ?? null);
   const [coreReady, setCoreReady] = useState(false);
@@ -128,9 +129,13 @@ export function AutoApplyCard({ locked, isAdmin, onUpgrade }: {
             Unknown forms and unanswered required questions stay in your review queue.
           </p>
         </div>
-        <Chip tone={active ? "ok" : "co"}>{active ? "Auto-apply access enabled" : "🔒 Platinum or add-on"}</Chip>
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip tone={active ? "ok" : "co"}>{active ? "Auto-apply access enabled" : "🔒 Platinum or add-on"}</Chip>
+          <CollapseButton open={open} onToggle={toggle} label="Auto-apply engine" controls={panelBodyId("jobs.autoApply")} />
+        </div>
       </div>
 
+      <CollapsibleBody id={panelBodyId("jobs.autoApply")} open={open}>
       {!active ? (
         <div className="p-5">
           <ul className="mb-4 space-y-1 text-[12.5px] text-fnt">
@@ -251,6 +256,7 @@ export function AutoApplyCard({ locked, isAdmin, onUpgrade }: {
           </div>}
         </div>
       )}
+      </CollapsibleBody>
     </div>
   );
 }

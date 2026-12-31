@@ -1,12 +1,12 @@
 import { useSettings } from "./SettingsContext";
-import { btnDanger, btnGhost, btnSm, cardCls, Modal } from "../ui";
+import { btnDanger, btnGhost, btnSm, Modal } from "../ui";
+import { SettingsSection } from "./SettingsSection";
 
 export function DataSection() {
   const s = useSettings();
 
   return (
-    <section className={`${cardCls} p-6`}>
-      <h2 className="mb-1 text-[16px] font-extrabold">🗄️ Your data</h2>
+    <SettingsSection id="data" title="🗄️ Your data">
       <p className="mb-4 text-[13px] text-mut">All stored locally in this browser — nothing leaves your device unless you add an API key.</p>
       <div className="flex flex-wrap gap-2.5">
         <button className={btnGhost + btnSm} onClick={() => { s.clearHistory(); }} disabled={!s.sessions.length}>
@@ -23,6 +23,6 @@ export function DataSection() {
           </div>
         </Modal>
       )}
-    </section>
+    </SettingsSection>
   );
 }

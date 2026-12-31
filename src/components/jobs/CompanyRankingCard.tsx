@@ -1,4 +1,4 @@
-import { cardCls, btnGhost, btnSm, Chip, ProgressBar } from "../ui";
+import { cardCls, btnGhost, btnSm, Chip, ProgressBar, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 import type { CareerProfile, JobPosting } from "../../types";
 import {
   EMPTY_RANK_FILTERS,
@@ -68,14 +68,19 @@ export function CompanyRankingCard({
     setRankFilters(f => ({ ...f, shortlistOnly: f.shortlistOnly })); // trigger re-render
   };
   const isStarred = (company: string) => shortlist.has(company);
+  const [open, toggle] = useCollapsed("jobs.companies");
 
   return (
     <div className={`${cardCls} mt-5 overflow-hidden`}>
-      <div className="border-b border-line/10 p-5">
-        <h3 className="text-[14.5px] font-extrabold">🏆 Best-fit companies ({filteredRanks.length}{filterActive && filteredRanks.length !== ranks.length ? ` of ${ranks.length}` : ""})</h3>
-        <p className="mt-0.5 text-[11.5px] text-fnt">Every company in the feed, ranked by match % — a company's best open role wins. {profile ? "Scored from your uploaded resume." : "Upload your resume above (or save the profile) to score the list."}</p>
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line/10 p-5">
+        <div>
+          <h3 className="text-[14.5px] font-extrabold">🏆 Best-fit companies ({filteredRanks.length}{filterActive && filteredRanks.length !== ranks.length ? ` of ${ranks.length}` : ""})</h3>
+          <p className="mt-0.5 text-[11.5px] text-fnt">Every company in the feed, ranked by match % — a company's best open role wins. {profile ? "Scored from your uploaded resume." : "Upload your resume above (or save the profile) to score the list."}</p>
+        </div>
+        <CollapseButton open={open} onToggle={toggle} label="Best-fit companies" controls={panelBodyId("jobs.companies")} />
       </div>
 
+      <CollapsibleBody id={panelBodyId("jobs.companies")} open={open}>
       {/* ranking filters */}
       <div className="flex flex-wrap items-center gap-2 border-b border-line/10 bg-wht/[.03] px-5 py-3">
         <label className="flex cursor-pointer items-center gap-2 rounded-full border border-line/15 bg-deep/40 px-3 py-1.5 text-[12px] font-bold">
@@ -316,6 +321,7 @@ export function CompanyRankingCard({
           </button>
         </div>
       )}
+      </CollapsibleBody>
     </div>
   );
 }

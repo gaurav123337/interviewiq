@@ -1,7 +1,8 @@
 import { useSettings } from "./SettingsContext";
-import { btnGhost, btnSm, cardCls, Chip, Switch } from "../ui";
+import { btnGhost, btnSm, Chip, Switch } from "../ui";
 import { isSupported } from "../../services/notifications";
 import { OptRow } from "./OptRow";
+import { SettingsSection } from "./SettingsSection";
 
 export function RemindersSection() {
   const s = useSettings();
@@ -11,11 +12,7 @@ export function RemindersSection() {
   const permTone = s.perm === "granted" ? "ok" : s.perm === "denied" ? "bad" : "default";
 
   return (
-    <section className={`${cardCls} p-6`}>
-      <div className="mb-1 flex items-center gap-2">
-        <h2 className="text-[16px] font-extrabold">🔔 Daily reminder & streaks</h2>
-        <Chip tone={permTone}>{permLabel}</Chip>
-      </div>
+    <SettingsSection id="reminders" title="🔔 Daily reminder & streaks" chips={<Chip tone={permTone}>{permLabel}</Chip>}>
       <p className="mb-4 text-[13px] text-mut">
         A gentle nudge when you haven't practiced yet — and a streak alert when your run hits a milestone. Works best on an installed app; fires while the app is open or when you return to it.
       </p>
@@ -50,6 +47,6 @@ export function RemindersSection() {
           {s.prefs.weekly && <button className={btnGhost + btnSm} onClick={s.testWeeklyDigest}>📊 Test weekly digest</button>}
         </div>
       </div>
-    </section>
+    </SettingsSection>
   );
 }

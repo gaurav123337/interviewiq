@@ -12,6 +12,7 @@ import {
   type ModuleId
 } from "../../services/moduleModels";
 import { checkModelSuitability } from "../../services/modelCapabilities";
+import { SettingsSection } from "./SettingsSection";
 
 export function ModuleModelsSection() {
   const [overrides, setOverrides] = useState(() => listModuleOverrides());
@@ -64,11 +65,7 @@ export function ModuleModelsSection() {
   };
 
   return (
-    <section className={`${cardCls} p-6`}>
-      <div className="mb-1 flex items-center gap-2">
-        <h2 className="text-[16px] font-extrabold">🧩 AI models per feature</h2>
-        {hasAny && <Chip tone="co">{overrides.length} custom</Chip>}
-      </div>
+    <SettingsSection id="moduleModels" title="🧩 AI models per feature" chips={hasAny ? <Chip tone="co">{overrides.length} custom</Chip> : null}>
       <p className="mb-4 text-[13px] text-mut">
         Each feature can use a different model. Leave empty to use the global default from above.
         Some models are better at explaining (tutor), others at code generation (playground).
@@ -192,6 +189,6 @@ export function ModuleModelsSection() {
           <li>• Leave empty to use the global default model from the AI settings above</li>
         </ul>
       </div>
-    </section>
+    </SettingsSection>
   );
 }

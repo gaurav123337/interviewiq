@@ -1,17 +1,16 @@
 import { useSettings } from "./SettingsContext";
-import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip, Seg } from "../ui";
+import { btnDanger, btnGhost, btnPrimary, btnSm, Chip, Seg } from "../ui";
+import { SettingsSection } from "./SettingsSection";
 
 export function CloudSyncSection() {
   const s = useSettings();
   const { cloud } = s;
 
   return (
-    <section className={`${cardCls} p-6`}>
-      <div className="mb-1 flex items-center gap-2">
-        <h2 className="text-[16px] font-extrabold">☁️ Cloud sync</h2>
-        {cloud.user && <Chip tone="ok">SYNCED</Chip>}
-        {!cloud.configured && <Chip>OFF</Chip>}
-      </div>
+    <SettingsSection id="cloud" title="☁️ Cloud sync" chips={<>
+      {cloud.user && <Chip tone="ok">SYNCED</Chip>}
+      {!cloud.configured && <Chip>OFF</Chip>}
+    </>}>
       {cloud.user ? (
         <>
           <p className="mb-4 text-[13px] text-mut">
@@ -123,6 +122,6 @@ export function CloudSyncSection() {
           )}
         </>
       )}
-    </section>
+    </SettingsSection>
   );
 }

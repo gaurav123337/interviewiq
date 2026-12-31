@@ -4,7 +4,7 @@ import { useApp } from "../store";
 import { toast } from "../toast";
 import { avgScore, cardsDueToday, categoryMastery, scoresOverTime, streaks } from "../services/progress";
 import { getCoachDiscussions } from "./CoachChat";
-import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip, EmptyState, Modal, ProgressBar } from "./ui";
+import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip, CollapsibleCard, EmptyState, Modal, ProgressBar } from "./ui";
 
 export function History() {
   const { t } = useTranslation();
@@ -40,10 +40,9 @@ export function History() {
 
       {coach.length > 0 && (
         <div className="mt-6">
-          <div className="mb-3 flex items-center gap-2">
-            <h2 className="text-[16px] font-extrabold">🤖 Coach discussions</h2>
-            <span className="text-[12px] text-fnt">Saved chats with the AI coach — debates that shaped your focus plan</span>
-          </div>
+          <CollapsibleCard id="history.coach" label="Coach discussions" className="mb-3" headerClassName="flex flex-wrap items-center justify-between gap-2"
+            title={<><h2 className="text-[16px] font-extrabold">🤖 Coach discussions</h2>
+            <span className="text-[12px] text-fnt">Saved chats with the AI coach — debates that shaped your focus plan</span></>}>
           <div className="space-y-3">
             {coach.map((d, i) => {
               const open = openCoach === String(i);
@@ -69,6 +68,7 @@ export function History() {
               );
             })}
           </div>
+          </CollapsibleCard>
         </div>
       )}
 
@@ -124,12 +124,10 @@ function Dashboard({ sessions }: { sessions: ReturnType<typeof useApp>["state"][
   const W = 280, H = 64;
 
   return (
-    <div className={`${cardCls} mt-6 p-6`}>
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <h2 className="text-[16px] font-extrabold">📈 Progress</h2>
-        {st.current > 1 && <Chip tone="warn">🔥 {st.current}-day streak</Chip>}
-        <span className="ml-auto text-[12.5px] text-fnt">Based on {sessions.length} session{sessions.length === 1 ? "" : "s"}</span>
-      </div>
+    <CollapsibleCard id="history.progress" label="Progress" className={`${cardCls} mt-6 p-6`} headerClassName="mb-5 flex flex-wrap items-center justify-between gap-2"
+      title={<><h2 className="text-[16px] font-extrabold">📈 Progress</h2>
+        {st.current > 1 && <Chip tone="warn">🔥 {st.current}-day streak</Chip>}</>}
+      actions={<span className="text-[12.5px] text-fnt">Based on {sessions.length} session{sessions.length === 1 ? "" : "s"}</span>}>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat num={st.current} label="Current streak" icon="🔥" />
@@ -173,7 +171,7 @@ function Dashboard({ sessions }: { sessions: ReturnType<typeof useApp>["state"][
           </div>
         </div>
       </div>
-    </div>
+    </CollapsibleCard>
   );
 }
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCloudState, subscribeCloud } from "../../services/cloud";
 import { APPLY_AGENT_BINDINGS_CHANGED } from "../../services/applyAgent";
 import { agentReadiness, canOpenEuReview, createPipelineClient, pipelineErrorMessage, type PipelineAnswer, type PipelineAgent, type PipelineBoard, type PipelineClient, type PipelineCommand, type PipelineCommandType, type PipelineLearning, type PipelineProfile, type PipelineQuestion, type PipelineRun, type PipelineSession, type PipelineSettingsRecord, type PipelineTask, type VerifiedFact } from "../../services/applyPipeline";
-import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "../ui";
+import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 import { PipelineProfileForm } from "./PipelineProfileForm";
 import { PipelineSettingsForm } from "./PipelineSettingsForm";
 import { PipelineQuestionCard } from "./PipelineQuestionCard";
@@ -18,6 +18,38 @@ interface Snapshot { agents: PipelineAgent[]; settings: PipelineSettingsRecord; 
 interface PrivateSnapshot { profile: PipelineProfile | null; answers: PipelineAnswer[]; answersRevision: number; questions: PipelineQuestion[]; boards: PipelineBoard[]; learning: PipelineLearning | null; learningError: string | null }
 interface PostingSelection { url: string; requestId: number }
 interface PipelinePanelProps { canRun: boolean; postingSelection?: PostingSelection; onMatchingChanged?: () => void }
+
+/* One task-timeline run. Each run row can be collapsed on its own so a long
+   history of completed runs no longer pushes the rest of the page away; the
+   header (date, status, counts, Cancel) stays visible either way. */
+function TimelineRun({ run, runTasks, exact, canCancel, busy, readiness, receipts, onCancel, onLoadDetails }: {
+  run: PipelineRun; runTasks: PipelineTask[]; exact: boolean; canCancel: boolean; busy: boolean;
+  readiness: { online: boolean; ready: boolean } | null;
+  receipts: Parameters<typeof describeTaskOutcome>[3];
+  onCancel: () => void; onLoadDetails: () => void;
+}) {
+  const [open, toggle] = useCollapsed(`pipeline.run.${run.id}`);
+  const bodyId = panelBodyId(`pipeline.run.${run.id}`);
+  const label = `${new Date(run.createdAt).toLocaleString()} run`;
+  return <li id={`pipeline-run-${run.id}`} tabIndex={-1} className="rounded-lg border border-line/10 p-3 text-[12px]">
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className="rounded p-0.5 text-mut hover:text-ink" aria-expanded={open} aria-controls={bodyId} aria-label={`${open ? "Collapse" : "Expand"} ${label}`} title={`${open ? "Collapse" : "Expand"} ${label}`} onClick={toggle}>
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+      </button>
+      <b>{new Date(run.createdAt).toLocaleString()}</b>
+      {!exact && <Chip tone={run.status === "cancelled" ? "default" : "co"}>{run.status === "completed" ? "Processing ended · inspect task outcomes" : run.status === "queued" ? "Queued · waiting for worker" : run.status}</Chip>}
+      <span>{exact ? "Exact posting · " : ""}{run.mode === "auto" ? "Auto-submit opted in" : "Review only"}</span><span>{run.taskCount} tasks / {run.candidateCount} candidates</span>
+      {canCancel && <button type="button" className={btnDanger + btnSm} disabled={busy} onClick={onCancel}>Cancel pipeline run</button>}
+    </div>
+    <CollapsibleBody id={bodyId} open={open}>
+      {exact && !runTasks.length && (run.taskCount === 0 ? <p>Superseded approval · no task on this run.</p> : <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={onLoadDetails}>Load posting details</button>)}
+      <ul className="mt-2 space-y-2">{runTasks.map(task => <li key={task.id} className="border-l-2 border-line/20 pl-3"><b>{task.job.title}</b> · {task.job.company}
+        <PipelineTaskOutcome task={task} outcome={describeTaskOutcome(task, run, readiness, receipts)} />
+        <a className="mt-1 inline-block text-[11px] underline" href={task.job.jobUrl} target="_blank" rel="noopener noreferrer">View task job</a>
+      </li>)}</ul>
+    </CollapsibleBody>
+  </li>;
+}
 
 export default function ApplyPipelinePanel(props: PipelinePanelProps) {
   const [account, setAccount] = useState(() => ({ id: getCloudState().user?.id ?? null, version: 0 }));
@@ -56,6 +88,18 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
   const [profileDraft, pinProfile] = useState<{ base: PipelineProfile | null } | null>(null);
   const [settingsDraft, pinSettings] = useState<PipelineSettingsRecord | null>(null);
   const [switchTarget, setSwitchTarget] = useState<string | null>(null);
+  /* Panel collapse state (device-local). Expanded by default so a first-time
+     visitor and existing tests see every section; each toggle is remembered. */
+  const [checklistOpen, toggleChecklist] = useCollapsed("pipeline.checklist");
+  const [profileOpen, toggleProfile] = useCollapsed("pipeline.profile");
+  const [preferencesOpen, togglePreferences] = useCollapsed("pipeline.preferences");
+  const [actionOpen, toggleAction] = useCollapsed("pipeline.action");
+  const [answersOpen, toggleAnswers] = useCollapsed("pipeline.answers");
+  const [boardsOpen, toggleBoards] = useCollapsed("pipeline.boards");
+  const [timelineOpen, toggleTimeline, setTimelineOpen] = useCollapsed("pipeline.timeline");
+  /* The manual-queue disclosure keeps native <details> markup (existing
+     tests click its <summary>); persistence is wired through the same store. */
+  const [manualQueueOpen, , setManualQueueOpen] = useCollapsed("pipeline.manualQueue");
   const setProfileDirty = useCallback((dirty: boolean) => pinProfile(prev => dirty ? prev ?? { base: privateData?.profile ?? null } : null), [privateData?.profile]);
   const setSettingsDirty = useCallback((dirty: boolean) => pinSettings(prev => dirty ? prev ?? snapshot?.settings ?? null : null), [snapshot?.settings]);
   const profileDirty = profileDraft !== null, settingsDirty = settingsDraft !== null;
@@ -249,19 +293,25 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
       {!canRun && <p className="w-full text-[12px] text-warn">Auto-apply access is inactive. You can still inspect your data, cancel queued runs, pause an agent and revoke saved answers.</p>}
       {error && <p role="alert" className="w-full text-sm text-red-400">{error}</p>}
       {message && <p role="status" className="w-full text-sm font-semibold text-ink">{message}</p>}
-      {open && approvedRunId && tasks.some(task => task.runId === approvedRunId) && <button type="button" className={btnGhost + btnSm} onClick={() => document.getElementById(`pipeline-run-${approvedRunId}`)?.focus()}>View approved posting in timeline</button>}
+      {open && approvedRunId && tasks.some(task => task.runId === approvedRunId) && <button type="button" className={btnGhost + btnSm} onClick={() => { setTimelineOpen(true); requestAnimationFrame(() => document.getElementById(`pipeline-run-${approvedRunId}`)?.focus()); }}>View approved posting in timeline</button>}
       {refreshWarning && <p role="alert" className="w-full text-sm text-warn">{refreshWarning}</p>}
     </div>
     {(open || dirty) && <div hidden={!open} className="space-y-4 border-t border-line/10 p-5" aria-busy={busy}>
       {snapshot && privateData && <section aria-label="Setup checklist" className="rounded-xl border border-line/15 bg-deep/35 p-4">
-        <ol className="grid gap-2 text-sm sm:grid-cols-3">
-          <li><b>1. Computer</b><br />{selectedAgent ? selectedAgent.label : 'Not selected'}</li>
-          <li><b>2. Resume and profile</b><br />{profileDirty ? 'Unsaved changes' : profileReady ? 'Ready' : 'Needs review'}</li>
-          <li><b>3. Preferences</b><br />{settingsDirty ? 'Unsaved changes' : snapshot.settings.data.enabled ? 'Enabled' : 'Not enabled'}</li>
-        </ol>
-        {nextStep !== 'run' && canRun && <button type="button" className={btnPrimary + ' mt-3'} onClick={goToNextStep}>
-          {nextStep === 'computer' ? hasPairedComputer ? 'Choose your computer' : pairingRevoked ? 'Pair this computer again' : 'Pair your computer' : nextStep === 'profile' ? 'Review your resume and profile' : 'Choose job preferences'}
-        </button>}
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-[14px] font-bold">Setup checklist</h4>
+          <CollapseButton open={checklistOpen} onToggle={toggleChecklist} label="Setup checklist" controls={panelBodyId("pipeline.checklist")} />
+        </div>
+        <CollapsibleBody id={panelBodyId("pipeline.checklist")} open={checklistOpen}>
+          <ol className="grid gap-2 text-sm sm:grid-cols-3">
+            <li><b>1. Computer</b><br />{selectedAgent ? selectedAgent.label : 'Not selected'}</li>
+            <li><b>2. Resume and profile</b><br />{profileDirty ? 'Unsaved changes' : profileReady ? 'Ready' : 'Needs review'}</li>
+            <li><b>3. Preferences</b><br />{settingsDirty ? 'Unsaved changes' : snapshot.settings.data.enabled ? 'Enabled' : 'Not enabled'}</li>
+          </ol>
+          {nextStep !== 'run' && canRun && <button type="button" className={btnPrimary + ' mt-3'} onClick={goToNextStep}>
+            {nextStep === 'computer' ? hasPairedComputer ? 'Choose your computer' : pairingRevoked ? 'Pair this computer again' : 'Pair your computer' : nextStep === 'profile' ? 'Review your resume and profile' : 'Choose job preferences'}
+          </button>}
+        </CollapsibleBody>
       </section>}
       <div className="flex flex-wrap items-end gap-2">
         <label className="min-w-48 flex-1 text-sm">Your paired computer
@@ -280,26 +330,37 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
         {privateData && <>
           <div id="pipeline-profile" tabIndex={-1} className="rounded-xl border border-line/10 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-base font-bold">{ownProfile ? `Profile saved · Resume ${ownProfile.resumeApproved ? 'approved' : 'not approved'}` : 'Review your resume and profile'}</h4>
-              {!showProfile && <button type="button" className={btnGhost + btnSm} onClick={() => setEditingProfile(true)}>Edit profile</button>}
-              {showProfile && (ownProfile || profileDirty) && <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={() => { setProfileDirty(false); setProfileReset(n => n + 1); setEditingProfile(false); }}>{profileDirty ? 'Discard profile changes' : 'Close profile editor'}</button>}
+              <div className="flex flex-wrap items-center gap-2">
+                {!showProfile && <button type="button" className={btnGhost + btnSm} onClick={() => setEditingProfile(true)}>Edit profile</button>}
+                {showProfile && (ownProfile || profileDirty) && <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={() => { setProfileDirty(false); setProfileReset(n => n + 1); setEditingProfile(false); }}>{profileDirty ? 'Discard profile changes' : 'Close profile editor'}</button>}
+                <CollapseButton open={profileOpen} onToggle={toggleProfile} label="Profile and resume" controls={panelBodyId("pipeline.profile")} />
+              </div>
             </div>
-            {profileConflict && <div className="my-2 text-sm"><p role="alert">Your profile was changed elsewhere. Your edits are still shown below. Copy anything you want to keep before loading the saved profile.</p>
-              <button type="button" className={btnGhost + btnSm} onClick={() => { setProfileDirty(false); setEditingProfile(true); }}>Load saved profile</button></div>}
-            {showProfile && <PipelineProfileForm key={`profile:${bindingId}:${profileBase?.revision ?? 'none'}:${profileReset}`} profile={profileBase} busy={busy} canEdit={canRun && !profileConflict} saving={savingForm === 'profile'} onDirtyChange={setProfileDirty} onConfirm={confirmProfile}
-              onImport={async () => { const client = api.current, version = generation.current; if (!client || !current(version) || !access.current) return null; const draft = await client.importDraft(); return current(version) && access.current ? draft : null; }} />}
+            <CollapsibleBody id={panelBodyId("pipeline.profile")} open={profileOpen}>
+              {profileConflict && <div className="my-2 text-sm"><p role="alert">Your profile was changed elsewhere. Your edits are still shown below. Copy anything you want to keep before loading the saved profile.</p>
+                <button type="button" className={btnGhost + btnSm} onClick={() => { setProfileDirty(false); setEditingProfile(true); }}>Load saved profile</button></div>}
+              {showProfile && <PipelineProfileForm key={`profile:${bindingId}:${profileBase?.revision ?? 'none'}:${profileReset}`} profile={profileBase} busy={busy} canEdit={canRun && !profileConflict} saving={savingForm === 'profile'} onDirtyChange={setProfileDirty} onConfirm={confirmProfile}
+                onImport={async () => { const client = api.current, version = generation.current; if (!client || !current(version) || !access.current) return null; const draft = await client.importDraft(); return current(version) && access.current ? draft : null; }} />}
+            </CollapsibleBody>
           </div>
           <div id="pipeline-preferences" tabIndex={-1} className="rounded-xl border border-line/10 p-4">
-            {settingsConflict && <div className="my-2 text-sm"><p role="alert">Your preferences were changed elsewhere. Your edits are still shown below. Copy anything you want to keep before loading the saved preferences.</p>
-              <button type="button" className={btnGhost + btnSm} onClick={() => { setSettingsDirty(false); setEditingSettings(true); }}>Load saved preferences</button></div>}
-            {showSettings && preferencesBase ? <PipelineSettingsForm key={`settings:${bindingId}:${preferencesBase.revision}`} value={preferencesBase.data} busy={busy} canEdit={canRun && !settingsConflict} saving={savingForm === 'preferences'} onDirtyChange={setSettingsDirty}
-              onSave={async settings => { if (settingsConflict) return; await operation(client => client.putSettings({ expectedRevision: preferencesBase.revision, settings }), () => 'Preferences saved. Pending approvals must be checked again.', false, saved => {
-                setSnapshot(previous => previous ? { ...previous, settings: saved } : null);
-                setPrivateData(previous => previous ? { ...previous, learning: null } : null);
-                setSettingsDirty(false); setEditingSettings(false);
-                onMatchingChanged?.();
-              }, 'preferences'); }} /> : <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-base font-bold">Job preferences</h4>
-                <p className="mt-1 text-sm text-fnt">{!snapshot.settings.data.enabled ? 'Not enabled. You can set this up after reviewing your resume.' : snapshot.settings.data.autoSubmit ? 'Auto-submit eligible matches · Your permission for similar jobs on each site is still required.' : 'Review matches myself · No automatic submission.'}</p></div>
-                <button type="button" className={btnGhost + btnSm} onClick={() => setEditingSettings(true)}>Edit preferences</button></div>}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-base font-bold">Job preferences</h4>
+              <CollapseButton open={preferencesOpen} onToggle={togglePreferences} label="Job preferences" controls={panelBodyId("pipeline.preferences")} />
+            </div>
+            <CollapsibleBody id={panelBodyId("pipeline.preferences")} open={preferencesOpen}>
+              {settingsConflict && <div className="my-2 text-sm"><p role="alert">Your preferences were changed elsewhere. Your edits are still shown below. Copy anything you want to keep before loading the saved preferences.</p>
+                <button type="button" className={btnGhost + btnSm} onClick={() => { setSettingsDirty(false); setEditingSettings(true); }}>Load saved preferences</button></div>}
+              {showSettings && preferencesBase ? <PipelineSettingsForm key={`settings:${bindingId}:${preferencesBase.revision}`} value={preferencesBase.data} busy={busy} canEdit={canRun && !settingsConflict} saving={savingForm === 'preferences'} onDirtyChange={setSettingsDirty}
+                onSave={async settings => { if (settingsConflict) return; await operation(client => client.putSettings({ expectedRevision: preferencesBase.revision, settings }), () => 'Preferences saved. Pending approvals must be checked again.', false, saved => {
+                  setSnapshot(previous => previous ? { ...previous, settings: saved } : null);
+                  setPrivateData(previous => previous ? { ...previous, learning: null } : null);
+                  setSettingsDirty(false); setEditingSettings(false);
+                  onMatchingChanged?.();
+                }, 'preferences'); }} /> : <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-fnt">{!snapshot.settings.data.enabled ? 'Not enabled. You can set this up after reviewing your resume.' : snapshot.settings.data.autoSubmit ? 'Auto-submit eligible matches · Your permission for similar jobs on each site is still required.' : 'Review matches myself · No automatic submission.'}</p>
+                  <button type="button" className={btnGhost + btnSm} onClick={() => setEditingSettings(true)}>Edit preferences</button></div>}
+            </CollapsibleBody>
           </div>
         </>}
         {postingSelection && !selectedAgent && canRun && <p className="text-sm text-fnt">Choose a paired computer to preview the selected {parseManualCaptureUrl(postingSelection.url) ? "captured" : "Greenhouse"} posting. Nothing was queued.</p>}
@@ -355,14 +416,19 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
         </section></details>
         {privateData ? <>
           <section aria-label="Pipeline action needed" className="rounded-xl border border-line/10 p-4">
-            <h4 className="text-[14px] font-bold">Action needed · answer once in the same context</h4>
-            <p className="mt-1 text-[12px] text-mut">Unknown answers stay blank. The backend batches the same meaning, control, offered options and context. No blanket global answer or legal consent is inferred.</p>
-            {!bindingId ? <p className="mt-2 text-[12px]">Select the agent whose applications you want to review.</p> : questions.length === 0 ? <p className="mt-2 text-[12px]">No new questions waiting for this agent.</p> : <div className="mt-3 space-y-3">{questions.map(question => <PipelineQuestionCard key={`${question.id}:${question.profileRevision}`} question={question} tasks={tasks} busy={busy} canAnswer={canRun}
-              onAnswer={async input => { await operation(client => client.answerQuestion(question, input), () => "Answer confirmed for the displayed scope. Matching tasks may resume after all their required questions are resolved."); }}
-              onOpen={async () => { await sendCommand("open_question", undefined, question.id); }} />)}</div>}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[14px] font-bold">Action needed · answer once in the same context</h4>
+              <CollapseButton open={actionOpen} onToggle={toggleAction} label="Action needed" controls={panelBodyId("pipeline.action")} />
+            </div>
+            <CollapsibleBody id={panelBodyId("pipeline.action")} open={actionOpen}>
+              <p className="mt-1 text-[12px] text-mut">Unknown answers stay blank. The backend batches the same meaning, control, offered options and context. No blanket global answer or legal consent is inferred.</p>
+              {!bindingId ? <p className="mt-2 text-[12px]">Select the agent whose applications you want to review.</p> : questions.length === 0 ? <p className="mt-2 text-[12px]">No new questions waiting for this agent.</p> : <div className="mt-3 space-y-3">{questions.map(question => <PipelineQuestionCard key={`${question.id}:${question.profileRevision}`} question={question} tasks={tasks} busy={busy} canAnswer={canRun}
+                onAnswer={async input => { await operation(client => client.answerQuestion(question, input), () => "Answer confirmed for the displayed scope. Matching tasks may resume after all their required questions are resolved."); }}
+                onOpen={async () => { await sendCommand("open_question", undefined, question.id); }} />)}</div>}
+            </CollapsibleBody>
           </section>
           <section aria-label="Manual queue and match learning" className="rounded-xl border border-line/10 p-4">
-            <details open>
+            <details open={manualQueueOpen} onToggle={event => { const next = event.currentTarget.open; if (next !== manualQueueOpen) setManualQueueOpen(next); }}>
             <summary className="cursor-pointer text-[14px] font-bold">Manual queue and match learning · selected agent</summary>
             <p className="mt-1 text-[12px] text-mut">Skipped, filtered and close-match jobs are retained, not deleted. Apply/skip choices are scoped preferences only; they never grant submission permission or override factual vetoes. A yes to a skill-gap question only suggests a manual profile update and exact resume reapproval.</p>
             {privateData.learningError && <p className="mt-2 text-[12px] text-warn">{privateData.learningError} Learning actions and manual-open commands are disabled. Existing controls and exact job links remain available.</p>}
@@ -403,43 +469,52 @@ function AccountPipeline({ userId, canRun, postingSelection, onMatchingChanged }
             </details>
           </section>
           <section aria-label="Pipeline answer bank" className="rounded-xl border border-line/10 p-4">
-            <h4 className="text-[14px] font-bold">Verified answer bank · revision {privateData.answersRevision}</h4>
-            <p className="mt-1 text-[11px] text-mut">Revoking an answer invalidates pending approvals. Expired or prior-profile answers are not reusable.</p>
-            {!privateData.answers.length && <p className="mt-2 text-[12px]">No confirmed answers saved.</p>}
-            <ul className="mt-2 space-y-2">{privateData.answers.map(answer => <li key={answer.id} className="rounded-lg border border-line/10 p-3 text-[12px]">
-              <b>{answer.questionText}</b><p className="mt-1 whitespace-pre-wrap break-words">{answer.answer}</p><p className="mt-1 text-[11px] text-mut">User-confirmed · {answer.scope}{answer.scopeKey ? `: ${answer.scopeKey}` : ""} · Profile revision {answer.profileRevision} · Confirmed {new Date(answer.confirmedAt).toLocaleString()} · Expires {answer.expiresAt ? new Date(answer.expiresAt).toLocaleString() : "no expiry"}</p>
-              <p className="mt-1 text-[11px] text-mut">{answer.revokedAt ? "Revoked · not reusable" : answer.expiresAt && Date.parse(answer.expiresAt) <= Date.now() ? "Expired · not reusable" : answer.profileRevision !== privateData.profile?.revision ? "Profile changed · not reusable" : "Confirmed for this scope and exact question context"}</p>
-              {!answer.revokedAt && <button type="button" className={btnDanger + btnSm + " mt-2"} disabled={busy} onClick={() => void operation(client => client.revokeAnswer(answer.id), () => "Saved answer revoked. Pending approvals must be checked again.", true)}>Revoke saved answer</button>}
-            </li>)}</ul>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[14px] font-bold">Verified answer bank · revision {privateData.answersRevision}</h4>
+              <CollapseButton open={answersOpen} onToggle={toggleAnswers} label="Verified answer bank" controls={panelBodyId("pipeline.answers")} />
+            </div>
+            <CollapsibleBody id={panelBodyId("pipeline.answers")} open={answersOpen}>
+              <p className="mt-1 text-[11px] text-mut">Revoking an answer invalidates pending approvals. Expired or prior-profile answers are not reusable.</p>
+              {!privateData.answers.length && <p className="mt-2 text-[12px]">No confirmed answers saved.</p>}
+              <ul className="mt-2 space-y-2">{privateData.answers.map(answer => <li key={answer.id} className="rounded-lg border border-line/10 p-3 text-[12px]">
+                <b>{answer.questionText}</b><p className="mt-1 whitespace-pre-wrap break-words">{answer.answer}</p><p className="mt-1 text-[11px] text-mut">User-confirmed · {answer.scope}{answer.scopeKey ? `: ${answer.scopeKey}` : ""} · Profile revision {answer.profileRevision} · Confirmed {new Date(answer.confirmedAt).toLocaleString()} · Expires {answer.expiresAt ? new Date(answer.expiresAt).toLocaleString() : "no expiry"}</p>
+                <p className="mt-1 text-[11px] text-mut">{answer.revokedAt ? "Revoked · not reusable" : answer.expiresAt && Date.parse(answer.expiresAt) <= Date.now() ? "Expired · not reusable" : answer.profileRevision !== privateData.profile?.revision ? "Profile changed · not reusable" : "Confirmed for this scope and exact question context"}</p>
+                {!answer.revokedAt && <button type="button" className={btnDanger + btnSm + " mt-2"} disabled={busy} onClick={() => void operation(client => client.revokeAnswer(answer.id), () => "Saved answer revoked. Pending approvals must be checked again.", true)}>Revoke saved answer</button>}
+              </li>)}</ul>
+            </CollapsibleBody>
           </section>
           <section aria-label="Private board discovery" className="rounded-xl border border-line/10 p-4">
-            <h4 className="text-[14px] font-bold">Add a private discovery candidate</h4><p className="mt-1 text-[12px] text-mut">Adding a board does not approve it for auto-submit. New boards remain discovery candidates; unsupported forms require manual review.</p>
-            <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void operation(client => client.addBoard(boardUrl.trim(), boardLabel), () => "Private board added as a discovery candidate, not an auto-submit site."); }}>
-              <label className="flex-1 text-[12px]">Public HTTPS board URL<input className="inp mt-1 w-full" aria-label="Private discovery board URL" value={boardUrl} onChange={event => setBoardUrl(event.target.value)} disabled={busy || !canRun} maxLength={2048} /></label>
-              <label className="text-[12px]">Label<input className="inp mt-1 block" aria-label="Private discovery board label" value={boardLabel} onChange={event => setBoardLabel(event.target.value)} disabled={busy || !canRun} maxLength={200} /></label>
-              <button type="submit" className={btnGhost + btnSm} disabled={busy || !canRun || !boardUrl.trim()}>Add discovery candidate</button>
-            </form>
-            <ul className="mt-2 text-[12px]">{privateData.boards.map(board => <li key={board.id}>{board.label} · {board.status} · {board.host} · discovery only</li>)}</ul>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[14px] font-bold">Add a private discovery candidate</h4>
+              <CollapseButton open={boardsOpen} onToggle={toggleBoards} label="Private board discovery" controls={panelBodyId("pipeline.boards")} />
+            </div>
+            <CollapsibleBody id={panelBodyId("pipeline.boards")} open={boardsOpen}>
+              <p className="mt-1 text-[12px] text-mut">Adding a board does not approve it for auto-submit. New boards remain discovery candidates; unsupported forms require manual review.</p>
+              <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void operation(client => client.addBoard(boardUrl.trim(), boardLabel), () => "Private board added as a discovery candidate, not an auto-submit site."); }}>
+                <label className="flex-1 text-[12px]">Public HTTPS board URL<input className="inp mt-1 w-full" aria-label="Private discovery board URL" value={boardUrl} onChange={event => setBoardUrl(event.target.value)} disabled={busy || !canRun} maxLength={2048} /></label>
+                <label className="text-[12px]">Label<input className="inp mt-1 block" aria-label="Private discovery board label" value={boardLabel} onChange={event => setBoardLabel(event.target.value)} disabled={busy || !canRun} maxLength={200} /></label>
+                <button type="submit" className={btnGhost + btnSm} disabled={busy || !canRun || !boardUrl.trim()}>Add discovery candidate</button>
+              </form>
+              <ul className="mt-2 text-[12px]">{privateData.boards.map(board => <li key={board.id}>{board.label} · {board.status} · {board.host} · discovery only</li>)}</ul>
+            </CollapsibleBody>
           </section>
         </> : <p className="text-[12px] text-mut">Loading your own verified profile, questions and answer bank…</p>}
         <section aria-label="Pipeline task timeline" className="rounded-xl border border-line/10 p-4">
-          <h4 className="text-[14px] font-bold">Task timeline · selected agent</h4><p className="mt-1 text-[11px] text-mut">{selectedAgent?.exactOnly ? "This computer processes only individually approved postings. A review-only task waits for you, not for automatic submission." : "With enabled preferences, the selected worker can continue matching new jobs after your first broad run. Cancel stops that run only; turn the pipeline off to stop future cycles."} A completed run means processing ended, not that a job was submitted.</p>
-          {!bindingId ? <p className="mt-2 text-[12px]">Select an agent to inspect its runs and tasks.</p> : !runs.length ? <p className="mt-2 text-[12px]">No recorded runs for this agent.</p> : <ul className="mt-3 space-y-2">{runs.map(run => {
-            const runTasks = tasks.filter(task => task.runId === run.id), exact = run.scope === "exact";
-            const canCancel = ["queued", "running"].includes(run.status) && (!exact || runTasks.some(task => ["queued", "in_progress", "waiting_review", "waiting_login", "waiting_answer", "waiting_match_answer"].includes(task.status)));
-            return <li key={run.id} id={`pipeline-run-${run.id}`} tabIndex={-1} className="rounded-lg border border-line/10 p-3 text-[12px]">
-              <div className="flex flex-wrap items-center gap-2"><b>{new Date(run.createdAt).toLocaleString()}</b>
-                {!exact && <Chip tone={run.status === "cancelled" ? "default" : "co"}>{run.status === "completed" ? "Processing ended · inspect task outcomes" : run.status === "queued" ? "Queued · waiting for worker" : run.status}</Chip>}
-                <span>{exact ? "Exact posting · " : ""}{run.mode === "auto" ? "Auto-submit opted in" : "Review only"}</span><span>{run.taskCount} tasks / {run.candidateCount} candidates</span>
-                {canCancel && <button type="button" className={btnDanger + btnSm} disabled={busy} onClick={() => void operation(client => client.cancelRun(run.id), () => "Run cancelled. Attempts that may have crossed submission remain unverified; do not retry them blindly.", true)}>Cancel pipeline run</button>}
-              </div>
-              {exact && !runTasks.length && (run.taskCount === 0 ? <p>Superseded approval · no task on this run.</p> : <button type="button" className={btnGhost + btnSm} disabled={busy} onClick={() => { detailedRun.current = run.id; void reload(true); }}>Load posting details</button>)}
-              <ul className="mt-2 space-y-2">{runTasks.map(task => <li key={task.id} className="border-l-2 border-line/20 pl-3"><b>{task.job.title}</b> · {task.job.company}
-                <PipelineTaskOutcome task={task} outcome={describeTaskOutcome(task, run, readiness, privateData?.learning?.receipts ?? [])} />
-                <a className="mt-1 inline-block text-[11px] underline" href={task.job.jobUrl} target="_blank" rel="noopener noreferrer">View task job</a>
-              </li>)}</ul>
-            </li>;
-          })}</ul>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[14px] font-bold">Task timeline · selected agent</h4>
+            <CollapseButton open={timelineOpen} onToggle={toggleTimeline} label="Task timeline" controls={panelBodyId("pipeline.timeline")} />
+          </div>
+          <CollapsibleBody id={panelBodyId("pipeline.timeline")} open={timelineOpen}>
+            <p className="mt-1 text-[11px] text-mut">{selectedAgent?.exactOnly ? "This computer processes only individually approved postings. A review-only task waits for you, not for automatic submission." : "With enabled preferences, the selected worker can continue matching new jobs after your first broad run. Cancel stops that run only; turn the pipeline off to stop future cycles."} A completed run means processing ended, not that a job was submitted.</p>
+            {!bindingId ? <p className="mt-2 text-[12px]">Select an agent to inspect its runs and tasks.</p> : !runs.length ? <p className="mt-2 text-[12px]">No recorded runs for this agent.</p> : <ul className="mt-3 space-y-2">{runs.map(run => {
+              const runTasks = tasks.filter(task => task.runId === run.id), exact = run.scope === "exact";
+              const canCancel = ["queued", "running"].includes(run.status) && (!exact || runTasks.some(task => ["queued", "in_progress", "waiting_review", "waiting_login", "waiting_answer", "waiting_match_answer"].includes(task.status)));
+              return <TimelineRun key={run.id} run={run} runTasks={runTasks} exact={exact} canCancel={canCancel} busy={busy}
+                readiness={readiness} receipts={privateData?.learning?.receipts ?? []}
+                onCancel={() => void operation(client => client.cancelRun(run.id), () => "Run cancelled. Attempts that may have crossed submission remain unverified; do not retry them blindly.", true)}
+                onLoadDetails={() => { detailedRun.current = run.id; void reload(true); }} />;
+            })}</ul>}
+          </CollapsibleBody>
         </section>
       </>}
     </div>}
