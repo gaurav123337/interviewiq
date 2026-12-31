@@ -14,7 +14,7 @@ import { generateRecoveryCodes, hashRecoveryCodeSet } from "../services/recovery
 import type { OAuthProvider } from "../services/cloud";
 import { useApp } from "../store";
 import { toast } from "../toast";
-import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip, Seg, Switch } from "./ui";
+import { btnDanger, btnGhost, btnPrimary, btnSm, Chip, Seg, Switch } from "./ui";
 import { SettingsProvider, type CloudSlice } from "./settings/SettingsContext";
 import { CloudSyncSection } from "./settings/CloudSyncSection";
 import { SecuritySection } from "./settings/SecuritySection";
@@ -23,6 +23,7 @@ import { RemindersSection } from "./settings/RemindersSection";
 import { DataSection } from "./settings/DataSection";
 import { ModuleModelsSection } from "./settings/ModuleModelsSection";
 import { OptRow } from "./settings/OptRow";
+import { SettingsSection as Panel } from "./settings/SettingsSection";
 
 export function Settings() {
   const { state, updateConfig, clearHistory, resetAll } = useApp();
@@ -337,13 +338,11 @@ export function Settings() {
 
         <div className="mt-7 space-y-5">
           {/* Pro section */}
-          <section className={`${cardCls} p-6`}>
-            <div className="mb-1 flex items-center gap-2">
-              <h2 className="text-[16px] font-extrabold">✨ InterviewIQ Pro</h2>
-              {pro && <Chip tone="ok">ACTIVE</Chip>}
-              {ent?.active && <Chip tone="ok">SERVER-VERIFIED</Chip>}
-              {!ent?.active && tierSource() === "local" && <Chip tone="warn">🧪 TEST KEY</Chip>}
-            </div>
+          <Panel id="pro" label="InterviewIQ Pro" title="✨ InterviewIQ Pro" chips={<>
+            {pro && <Chip tone="ok">ACTIVE</Chip>}
+            {ent?.active && <Chip tone="ok">SERVER-VERIFIED</Chip>}
+            {!ent?.active && tierSource() === "local" && <Chip tone="warn">🧪 TEST KEY</Chip>}
+          </>}>
             <p className="mb-4 text-[13px] text-mut">
               {pro
                 ? `Pro is active${ent?.active ? " on your account" : ` on this device (${getStoredKey()})`}${ent?.expiresAt ? ` — expires ${new Date(ent.expiresAt).toLocaleDateString()}` : ""}. Unlimited sessions and AI coaching.`
@@ -384,16 +383,14 @@ export function Settings() {
                 )}
               </div>
             )}
-          </section>
+          </Panel>
 
           {/* subscription */}
           {cloud.user && sub && (
-            <section className={`${cardCls} p-6`}>
-              <div className="mb-1 flex items-center gap-2">
-                <h2 className="text-[16px] font-extrabold">🔁 Subscription</h2>
-                {sub.status === "active" ? <Chip tone="ok">ACTIVE</Chip> : <Chip tone="warn">{sub.status.toUpperCase()}</Chip>}
-                {sub.status === "cancelled" && <Chip tone="warn">ends {sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : "at period end"}</Chip>}
-              </div>
+            <Panel id="subscription" label="Subscription" title="🔁 Subscription" chips={<>
+              {sub.status === "active" ? <Chip tone="ok">ACTIVE</Chip> : <Chip tone="warn">{sub.status.toUpperCase()}</Chip>}
+              {sub.status === "cancelled" && <Chip tone="warn">ends {sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : "at period end"}</Chip>}
+            </>}>
               <p className="mb-4 text-[13px] text-mut">
                 {sub.plan} plan via <span className="font-bold">{sub.provider}</span>
                 {sub.currentPeriodEnd && <> · next billing date <span className="font-bold text-ink">{new Date(sub.currentPeriodEnd).toLocaleDateString()}</span></>}
@@ -412,13 +409,12 @@ export function Settings() {
               ) : (
                 <p className="text-[12.5px] text-fnt">Cancelled — your access ends on {sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : "the billing period end"}. You can re-subscribe from the Pro modal anytime.</p>
               )}
-            </section>
+            </Panel>
           )}
 
           {/* purchase history */}
           {cloud.user && (
-            <section className={`${cardCls} p-6`}>
-              <h2 className="mb-1 text-[16px] font-extrabold">🧾 Purchase history</h2>
+            <Panel id="purchases" label="Purchase history" title="🧾 Purchase history">
               <p className="mb-3 text-[13px] text-mut">Confirmed payments on your account — renewals extend your Pro expiry automatically.</p>
               {payments.length === 0 ? (
                 <p className="text-[12.5px] text-fnt">No purchases yet.</p>
@@ -437,7 +433,7 @@ export function Settings() {
                   ))}
                 </div>
               )}
-            </section>
+            </Panel>
           )}
 
           {/* Cloud sync */}
@@ -453,20 +449,18 @@ export function Settings() {
           <ModuleModelsSection />
 
           {/* appearance */}
-          <section className={`${cardCls} p-6`}>
-            <h2 className="mb-1 text-[16px] font-extrabold">🎨 Appearance</h2>
+          <Panel id="appearance" label="Appearance" title="🎨 Appearance">
             <p className="mb-3 text-[13px] text-mut">Pick a look — saved on this device and applied instantly.</p>
             <OptRow title="Theme" sub={theme === "light" ? "Light mode" : "Dark mode"}>
               <Seg options={[{ value: "dark", label: "🌙 Dark" }, { value: "light", label: "☀️ Light" }]} value={theme} onChange={v => { setTheme(v); setThemeState(v); }} />
             </OptRow>
-          </section>
+          </Panel>
 
           {/* reminders */}
           <RemindersSection />
 
           {/* defaults */}
-          <section className={`${cardCls} p-6`}>
-            <h2 className="mb-1 text-[16px] font-extrabold">🎛️ Interview defaults</h2>
+          <Panel id="defaults" label="Interview defaults" title="🎛️ Interview defaults">
             <p className="mb-3 text-[13px] text-mut">Applied to every new session (you can still tweak them in the setup modal).</p>
             <OptRow title="Questions per session" sub="More questions = deeper assessment">
               <Seg options={[5, 8, 10, 15].map(c => ({ value: String(c), label: String(c) }))} value={String(config.count)} onChange={v => updateConfig({ count: Number(v) })} />
@@ -480,7 +474,7 @@ export function Settings() {
             <OptRow title="Voice answers" sub="Dictate with your microphone">
               <Switch checked={config.voice} onChange={v => updateConfig({ voice: v })} />
             </OptRow>
-          </section>
+          </Panel>
 
           {/* data */}
           <DataSection />

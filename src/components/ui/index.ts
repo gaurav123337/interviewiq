@@ -21,3 +21,4 @@ export { StatCard } from "./StatCard";
 export { QualityBar } from "./QualityBar";
 export { NumField } from "./NumField";
 export { OptRow } from "./OptRow";
+export { CollapseButton, CollapsibleBody, CollapsibleCard, panelBodyId, useCollapsed } from "./Collapsible";

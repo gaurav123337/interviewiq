@@ -1,16 +1,13 @@
 import { useSettings } from "./SettingsContext";
 import { generateRecoveryCodes } from "../../services/recoveryCodes";
-import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "../ui";
+import { btnDanger, btnGhost, btnPrimary, btnSm, Chip } from "../ui";
+import { SettingsSection } from "./SettingsSection";
 
 export function SecuritySection() {
   const s = useSettings();
 
   return (
-    <section className={`${cardCls} p-6`}>
-      <div className="mb-1 flex items-center gap-2">
-        <h2 className="text-[16px] font-extrabold">🔐 Security</h2>
-        {s.mfaFactors.some(f => f.status === "verified") && <Chip tone="ok">TOTP ON</Chip>}
-      </div>
+    <SettingsSection id="security" title="🔐 Security" chips={s.mfaFactors.some(f => f.status === "verified") ? <Chip tone="ok">TOTP ON</Chip> : null}>
       <p className="mb-4 text-[13px] text-mut">
         Two-factor authentication with your authenticator app (Google Authenticator, 1Password, Authy…). When enabled,
         admin actions and sign-ins require a 6-digit code.
@@ -96,6 +93,6 @@ export function SecuritySection() {
           </div>
         </div>
       )}
-    </section>
+    </SettingsSection>
   );
 }

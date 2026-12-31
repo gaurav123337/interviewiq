@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { EMPTY_FILTERS, type JobFilters } from "../../services/jobs";
-import { btnGhost, btnSm, cardCls } from "../ui";
+import { btnGhost, btnSm, cardCls, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 
 interface FeedSource {
   s: string;
@@ -22,8 +22,14 @@ export const FeedFilters = memo(function FeedFilters({
   displayCurrency, setDisplayCurrency,
   feedSources, jobCount,
 }: FeedFiltersProps) {
+  const [open, toggle] = useCollapsed("jobs.feedFilters");
   return (
     <div className={`${cardCls} mt-5`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+        <span className="text-[12px] font-bold text-mut">🔎 Search and filters</span>
+        <CollapseButton open={open} onToggle={toggle} label="Search and filters" controls={panelBodyId("jobs.feedFilters")} />
+      </div>
+      <CollapsibleBody id={panelBodyId("jobs.feedFilters")} open={open}>
       <div className="flex flex-wrap items-center gap-2 p-4">
         <input
           className="inp min-w-[160px] flex-1"
@@ -104,6 +110,7 @@ export const FeedFilters = memo(function FeedFilters({
           </button>
         ))}
       </div>
+      </CollapsibleBody>
     </div>
   );
 });

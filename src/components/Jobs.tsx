@@ -5,7 +5,7 @@ import { refreshEntitlement, serverAutoApply, subscribeEntitlement } from "../se
 import { getCloudState, isCloudConfigured, subscribeCloud } from "../services/cloud";
 import { getAdminState, subscribeAdmin } from "../services/admin";
 import { toast } from "../toast";
-import { btnGhost, btnSm, cardCls, Chip } from "./ui"
+import { btnGhost, btnSm, cardCls, Chip, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "./ui"
 import { UpgradeModal } from "./Upgrade";
 import { GapPlanModal } from "./GapPlanModal";
 import { ResumeKitModal } from "./ResumeKitModal";
@@ -113,6 +113,7 @@ export function Jobs() {
   const accountKey = `${accountId ?? "guest"}:${account.version}`;
   const [postingSelection, setPostingSelection] = useState<{ accountKey: string; requestId: number; url: string } | null>(null);
   const [matchRevision, setMatchRevision] = useState(0);
+  const [feedOpen, toggleFeed] = useCollapsed("jobs.matchFeed");
   useEffect(() => subscribeCloud(s => {
     const id = s.user?.id ?? null;
     setSignedIn(!!id);
@@ -574,9 +575,11 @@ export function Jobs() {
             <button className={btnGhost + btnSm} onClick={refresh} disabled={refreshing || !signedIn} title={!signedIn ? "Sign in to pull the live feed — sample jobs are shown until then" : undefined}>
               {refreshing ? "⏳ Refreshing…" : "🔄 Refresh feed"} {!signedIn && "(sign in)"}
             </button>
+            <CollapseButton open={feedOpen} onToggle={toggleFeed} label="Match feed" controls={panelBodyId("jobs.matchFeed")} />
           </div>
         </div>
 
+        <CollapsibleBody id={panelBodyId("jobs.matchFeed")} open={feedOpen}>
         {jobs.length === 0 ? (
           <div className="p-10 text-center">
             <div className="text-[26px]">🕳️</div>
@@ -621,6 +624,7 @@ export function Jobs() {
             </button>
           </div>
         )}
+        </CollapsibleBody>
       </div>
 
       {atsOpen && resume && <AtsReadyModal resume={resume} jobs={jobs} onUseResume={useAtsResume} onClose={() => setAtsOpen(false)} />}

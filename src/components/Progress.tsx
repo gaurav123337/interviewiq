@@ -6,7 +6,7 @@ import { computeStats, xpLevel, ACHIEVEMENTS, loadXp, saveXp, claimAchievement, 
 import { fetchLeaderboard, uploadMyLeaderboardRow, removeMyLeaderboardRow, type LeaderboardEntry, type LeaderboardSnapshot } from "../services/leaderboard";
 import { roadmapCompletion, counselorCompletion } from "../services/completion";
 import { getCloudState, subscribeCloud } from "../services/cloud";
-import { cardCls, Chip, ProgressBar } from "./ui";
+import { cardCls, Chip, ProgressBar, CollapsibleCard } from "./ui";
 import { toast } from "../toast";
 
 const DAY = 86_400_000;
@@ -181,8 +181,8 @@ export function Progress() {
       {/* XP + Achievements */}
       <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* XP level */}
-        <div className={`${cardCls} p-5`}>
-          <h2 className="mb-1 text-[15px] font-extrabold">⚡ Experience</h2>
+        <CollapsibleCard id="progress.xp" label="Experience" className={`${cardCls} p-5`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[15px] font-extrabold">⚡ Experience</h2>}>
           <p className="mb-3 text-[12.5px] text-mut">{xpStats.totalXP} total XP earned across {xpStats.totalSessions} sessions.</p>
           <div className="space-y-1.5">
             {ACHIEVEMENTS.map(a => {
@@ -209,11 +209,11 @@ export function Progress() {
               );
             })}
           </div>
-        </div>
+        </CollapsibleCard>
 
         {/* Leaderboard — real, opt-in, Supabase-backed (item 17) */}
-        <div className={`${cardCls} p-5`}>
-          <h2 className="mb-1 text-[15px] font-extrabold">🏅 Leaderboard</h2>
+        <CollapsibleCard id="progress.leaderboard" label="Leaderboard" className={`${cardCls} p-5`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[15px] font-extrabold">🏅 Leaderboard</h2>}>
           <p className="mb-3 text-[12.5px] text-mut">Opt-in · self-reported XP.</p>
           {!uid ? (
             <p className="rounded-lg border border-line/10 bg-wht/[.03] px-3 py-4 text-center text-[12.5px] text-mut">
@@ -265,13 +265,13 @@ export function Progress() {
               </button>
             </>
           )}
-        </div>
+        </CollapsibleCard>
       </div>
 
       {/* Learning plans — real Roadmap + Counselor completion (item 17) */}
       <div className="mt-5">
-        <div className={`${cardCls} p-5`}>
-          <h2 className="mb-1 text-[15px] font-extrabold">🧭 Learning plans</h2>
+        <CollapsibleCard id="progress.plans" label="Learning plans" className={`${cardCls} p-5`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[15px] font-extrabold">🧭 Learning plans</h2>}>
           <p className="mb-3 text-[12.5px] text-mut">Your progress across the roadmap and the counselor's 90-day plan.</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button onClick={() => nav("roadmap")} className="rounded-lg border border-line/10 bg-wht/[.03] p-3 text-left hover:bg-wht/[.06]">
@@ -303,13 +303,13 @@ export function Progress() {
               )}
             </button>
           </div>
-        </div>
+        </CollapsibleCard>
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* skill radar */}
-        <div className={`${cardCls} p-5`}>
-          <h2 className="mb-1 text-[15px] font-extrabold">🧭 Skill radar</h2>
+        <CollapsibleCard id="progress.radar" label="Skill radar" className={`${cardCls} p-5`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[15px] font-extrabold">🧭 Skill radar</h2>}>
           <p className="mb-3 text-[12.5px] text-mut">Average coverage per category across all history.</p>
           <div className="mb-3 flex flex-wrap gap-2">
             <button className="rounded-lg border border-line/20 px-2.5 py-1 text-[11.5px] font-bold text-mut hover:bg-wht/10 no-print" onClick={copyBadge} title="Copy SVG badge for your profile">📋 Copy streak badge</button>
@@ -320,25 +320,25 @@ export function Progress() {
           ) : (
             <Radar data={cats} />
           )}
-        </div>
+        </CollapsibleCard>
 
         {/* score trend */}
-        <div className={`${cardCls} p-5`}>
-          <h2 className="mb-1 text-[15px] font-extrabold">📉 Score trend</h2>
+        <CollapsibleCard id="progress.trend" label="Score trend" className={`${cardCls} p-5`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[15px] font-extrabold">📉 Score trend</h2>}>
           <p className="mb-3 text-[12.5px] text-mut">Overall score per session (last {trend.length}).</p>
           <Trend bars={trend} />
-        </div>
+        </CollapsibleCard>
 
         {/* streak calendar */}
-        <div className={`${cardCls} p-5`}>
-          <h2 className="mb-1 text-[15px] font-extrabold">📅 Practice calendar</h2>
+        <CollapsibleCard id="progress.calendar" label="Practice calendar" className={`${cardCls} p-5`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[15px] font-extrabold">📅 Practice calendar</h2>}>
           <p className="mb-3 text-[12.5px] text-mut">Last 8 weeks — every day you completed a session.</p>
           <Calendar activeDays={activeDays} />
-        </div>
+        </CollapsibleCard>
 
         {/* weak topics */}
-        <div className={`${cardCls} p-5`}>
-          <h2 className="mb-1 text-[15px] font-extrabold">🎯 Weak topics</h2>
+        <CollapsibleCard id="progress.weak" label="Weak topics" className={`${cardCls} p-5`} headerClassName="mb-1 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[15px] font-extrabold">🎯 Weak topics</h2>}>
           <p className="mb-3 text-[12.5px] text-mut">Key points you've missed most — the highest-leverage things to study next.</p>
           {weak.length === 0 ? (
             <p className="text-[13px] text-mut">Nothing missed yet — impressive! Keep drilling to stay sharp.</p>
@@ -352,7 +352,7 @@ export function Progress() {
               ))}
             </div>
           )}
-        </div>
+        </CollapsibleCard>
       </div>
     </div>
   );

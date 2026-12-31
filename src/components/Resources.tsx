@@ -14,7 +14,7 @@ import {
   type ResourceMode, type ResourceRow
 } from "../services/resources";
 import { toast } from "../toast";
-import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip } from "./ui";
+import { btnDanger, btnGhost, btnPrimary, btnSm, cardCls, Chip, CollapsibleCard } from "./ui";
 
 const CATEGORIES = ["frontend", "backend", "fullstack", "data", "design", "career", "general"];
 
@@ -116,11 +116,9 @@ export function Resources() {
       )}
 
       {/* submit form */}
-      <section className={`${cardCls} mt-6 p-6`}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[16px] font-extrabold">📮 Submit a resource</h2>
-          <button className={btnGhost + btnSm} onClick={() => setShowForm(s => !s)}>{showForm ? "Hide form" : "Show form"}</button>
-        </div>
+      <CollapsibleCard id="resources.submit" label="Submit a resource" className={`${cardCls} mt-6 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">📮 Submit a resource</h2>}
+        actions={<button className={btnGhost + btnSm} onClick={() => setShowForm(s => !s)}>{showForm ? "Hide form" : "Show form"}</button>}>
         {showForm && (
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
@@ -169,14 +167,12 @@ export function Resources() {
             </p>
           </div>
         )}
-      </section>
+      </CollapsibleCard>
 
       {/* my saved */}
-      <section className={`${cardCls} mt-4 p-6`}>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[16px] font-extrabold">⭐ My saved resources ({mineVisible.length})</h2>
-          <button className={btnGhost + btnSm} onClick={() => void reload()} disabled={loading}>Refresh</button>
-        </div>
+      <CollapsibleCard id="resources.mine" label="My saved resources" className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">⭐ My saved resources ({mineVisible.length})</h2>}
+        actions={<button className={btnGhost + btnSm} onClick={() => void reload()} disabled={loading}>Refresh</button>}>
         {mineVisible.length === 0 ? (
           <p className="text-[13px] text-mut">Nothing saved yet — share a link from the form above.</p>
         ) : (
@@ -196,14 +192,12 @@ export function Resources() {
             ))}
           </div>
         )}
-      </section>
+      </CollapsibleCard>
 
       {/* community library */}
-      <section className={`${cardCls} mt-4 p-6`}>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[16px] font-extrabold">🤝 Community library ({approved.length})</h2>
-          <button className={btnGhost + btnSm} onClick={() => void reload()} disabled={loading}>Refresh</button>
-        </div>
+      <CollapsibleCard id="resources.community" label="Community library" className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">🤝 Community library ({approved.length})</h2>}
+        actions={<button className={btnGhost + btnSm} onClick={() => void reload()} disabled={loading}>Refresh</button>}>
         {loading && !approved.length ? (
           <p className="text-[13px] text-mut"><span className="spinner inline-block" /> Loading…</p>
         ) : approved.length === 0 ? (
@@ -234,7 +228,7 @@ export function Resources() {
             ))}
           </div>
         )}
-      </section>
+      </CollapsibleCard>
 
       <div className="pb-4 pt-6 text-center text-[12px] text-fnt">
         Every link is vetted by the resource safety guard before it lands. Report anything suspicious — 3 flags auto-quarantine it.

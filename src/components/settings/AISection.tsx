@@ -1,16 +1,15 @@
 import { useSettings } from "./SettingsContext";
 import { aiAvailable, clearKey } from "../../ai";
-import { btnGhost, btnPrimary, btnSm, cardCls } from "../ui";
+import { btnGhost, btnPrimary, btnSm } from "../ui";
+import { SettingsSection } from "./SettingsSection";
 
 export function AISection() {
   const s = useSettings();
 
   return (
-    <section className={`${cardCls} p-6`}>
-      <div className="mb-1 flex items-center gap-2">
-        <h2 className="text-[16px] font-extrabold">✨ AI feedback (optional)</h2>
-        {aiAvailable() && <span className="rounded-full border border-ok/40 bg-ok/10 px-2.5 py-0.5 text-[11px] font-bold text-ok">ON</span>}
-      </div>
+    <SettingsSection id="ai" title="✨ AI feedback (optional)" chips={
+      aiAvailable() ? <span className="rounded-full border border-ok/40 bg-ok/10 px-2.5 py-0.5 text-[11px] font-bold text-ok">ON</span> : null
+    }>
       <p className="mb-4 text-[13px] text-mut">
         Works with any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, Ollama. The key stays in your browser only.
       </p>
@@ -47,6 +46,6 @@ export function AISection() {
           <button className={btnGhost + btnSm} onClick={() => { clearKey(); s.setKey(""); }}>Remove key</button>
         </div>
       </div>
-    </section>
+    </SettingsSection>
   );
 }

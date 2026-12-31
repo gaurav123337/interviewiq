@@ -1,4 +1,4 @@
-import { cardCls, btnDanger, btnGhost, btnOk, btnPrimary, btnSm, Chip } from "../ui";
+import { cardCls, btnDanger, btnGhost, btnOk, btnPrimary, btnSm, Chip, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 import type { CareerProfile, UploadedResume } from "../../types";
 import { resumeToProfile } from "../../services/resume";
 
@@ -37,6 +37,7 @@ export function ResumeCard({
   dismissResumeBanner,
   onAtsReady,
 }: ResumeCardProps) {
+  const [open, toggle] = useCollapsed("jobs.resume");
   return (
     <>
       {showResumeBanner && (
@@ -66,11 +67,14 @@ export function ResumeCard({
 
       {/* resume upload — the fastest way to a match profile */}
       <div className={`${cardCls} mt-5 overflow-hidden`}>
-        <div className="border-b border-line/10 p-5">
-          <h3 className="text-[14.5px] font-extrabold">📄 Your resume</h3>
-          <p className="mt-0.5 text-[11.5px] text-fnt">Upload a .pdf / .txt or paste the text — we extract your skills, title and experience, then match you against every company below. Everything stays on your device.</p>
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line/10 p-5">
+          <div>
+            <h3 className="text-[14.5px] font-extrabold">📄 Your resume</h3>
+            <p className="mt-0.5 text-[11.5px] text-fnt">Upload a .pdf / .txt or paste the text — we extract your skills, title and experience, then match you against every company below. Everything stays on your device.</p>
+          </div>
+          <CollapseButton open={open} onToggle={toggle} label="Your resume" controls={panelBodyId("jobs.resume")} />
         </div>
-        <div className="p-5">
+        <CollapsibleBody id={panelBodyId("jobs.resume")} open={open} className="p-5">
           {resume && !resumeFormOpen ? (
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -138,7 +142,7 @@ export function ResumeCard({
               </div>
             </div>
           )}
-        </div>
+        </CollapsibleBody>
       </div>
     </>
   );

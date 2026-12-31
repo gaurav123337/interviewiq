@@ -3,7 +3,9 @@
    with quality scores, and Pro/Free tier gating. */
 
 import { useEffect, useMemo, useState } from "react";
-import { useApp } from "../store";import { getRoadmapBySlug,
+import { useApp } from "../store";
+import {
+  getRoadmapBySlug,
   resolvePath,
   isAvailable,
   roadmapPrepSel,
@@ -16,7 +18,7 @@ import { getGoal, saveGoal } from "../services/goal";
 import { mergeGapKeywords } from "../services/gapPlan";
 import { JD_KEYWORD_LIMIT } from "../services/roadmap/phases";
 import { toast } from "../toast";
-import { btnGhost, btnPrimary, btnSm, cardCls, Chip } from "./ui";
+import { btnGhost, btnPrimary, btnSm, cardCls, Chip, CollapsibleCard } from "./ui";
 
 const BAND_LABELS: Record<string, string> = {
   junior: "Foundation", mid: "Core", senior: "Senior", staff: "Staff", principal: "Principal", cto: "CTO",
@@ -172,8 +174,8 @@ export function SkillDetail() {
 
       {/* Prerequisites */}
       {roadmap.prerequisites.length > 0 && (
-        <div className={`${cardCls} mt-4 p-6`}>
-          <h2 className="mb-3 text-[16px] font-extrabold">📋 Prerequisites</h2>
+        <CollapsibleCard id="skilldetail.prerequisites" label="Prerequisites" className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[16px] font-extrabold">📋 Prerequisites</h2>}>
           <p className="mb-3 text-[13px] text-mut">Skills you need before starting this path:</p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {resolved.prerequisitesResolved.map(p => (
@@ -197,13 +199,13 @@ export function SkillDetail() {
               </div>
             ))}
           </div>
-        </div>
+        </CollapsibleCard>
       )}
 
       {/* Learning Path */}
       {roadmap.learningPath.length > 0 && (
-        <div className={`${cardCls} mt-4 p-6`}>
-          <h2 className="mb-3 text-[16px] font-extrabold">🗺️ Learning Path</h2>
+        <CollapsibleCard id="skilldetail.learningPath" label="Learning Path" className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+          title={<h2 className="text-[16px] font-extrabold">🗺️ Learning Path</h2>}>
           <p className="mb-4 text-[13px] text-mut">Ordered steps — follow them in sequence for the best results.</p>
           <div className="space-y-3">
             {roadmap.learningPath.map((step, i) => (
@@ -218,15 +220,13 @@ export function SkillDetail() {
               </div>
             ))}
           </div>
-        </div>
+        </CollapsibleCard>
       )}
 
       {/* Curated Resources */}
-      <div className={`${cardCls} mt-4 p-6`}>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[16px] font-extrabold">📚 Curated Resources</h2>
-          <span className="text-[12px] text-fnt">{roadmap.resources.length} resources</span>
-        </div>
+      <CollapsibleCard id="skilldetail.resources" label="Curated Resources" className={`${cardCls} mt-4 p-6`} headerClassName="flex flex-wrap items-center justify-between gap-2 mb-3"
+        title={<h2 className="text-[16px] font-extrabold">📚 Curated Resources</h2>}
+        actions={<span className="text-[12px] text-fnt">{roadmap.resources.length} resources</span>}>
 
         {roadmap.resources.length === 0 ? (
           <p className="text-[13px] text-mut">No resources yet. Check back soon!</p>
@@ -277,14 +277,14 @@ export function SkillDetail() {
             )}
           </>
         )}
-      </div>
+      </CollapsibleCard>
 
       {/* Also appears in */}
-      <div className={`${cardCls} mt-4 p-6`}>
-        <h2 className="mb-2 text-[16px] font-extrabold">🔗 Related Tracks</h2>
+      <CollapsibleCard id="skilldetail.related" label="Related Tracks" className={`${cardCls} mt-4 p-6`} headerClassName="mb-2 flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">🔗 Related Tracks</h2>}>
         <p className="text-[13px] text-mut">This skill also appears in career tracks on the Skill Counselor page.</p>
         <button className={btnGhost + btnSm + " mt-3"} onClick={() => nav("counselor")}>Open Skill Counselor →</button>
-      </div>
+      </CollapsibleCard>
 
       {/* Footer */}
       <div className="pb-8 pt-4 text-center text-[12px] text-fnt">

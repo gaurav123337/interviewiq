@@ -4,7 +4,7 @@ import { getCloudState } from "../../services/cloud";
 import { postingCapabilityLabel, sourceLabel } from "../../services/importJob";
 import { getJobFeedStatus, type JobFeedStatus } from "../../services/jobs";
 import { parseGreenhousePostingUrl } from "../../../supabase/functions/_shared/greenhousePostingUrl";
-import { btnGhost, btnPrimary, btnSm, cardCls } from "../ui";
+import { btnGhost, btnPrimary, btnSm, cardCls, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 import { matchReason } from "./PipelineExactPosting";
 import { decisionStaleness, partitionShortlist } from "./shortlistView";
 
@@ -128,6 +128,10 @@ export function VerifiedJobShortlistCard({ userId, canDiscover, matchRevision, o
     if (moved) next[id] = true; else delete next[id];
     return next;
   });
+  const [shortlistOpen, toggleShortlist] = useCollapsed("jobs.shortlist.matches");
+  const [reviewOpen, toggleReview] = useCollapsed("jobs.shortlist.review");
+  const [freshnessOpen, toggleFreshness] = useCollapsed("jobs.shortlist.freshness");
+  const [savedOpen, toggleSaved] = useCollapsed("jobs.shortlist.saved");
   return <section className={`${cardCls} mt-5 space-y-4 p-5`} aria-label="Verified shortlist">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-lg font-bold">Verified shortlist</h3>
@@ -145,45 +149,65 @@ export function VerifiedJobShortlistCard({ userId, canDiscover, matchRevision, o
       </p>}
       <p className="text-xs text-mut">Scanned {result.scanned} recent public {result.scanned === 1 ? "posting" : "postings"}{result.hasMore ? " · Other postings were not shown in this window" : ""}.</p>
       <section aria-label="Shortlist" className="space-y-2">
-        <h4 className="font-bold">Shortlist ({shortlisted.length})</h4>
-        {shortlisted.length ? <MatchRows items={shortlisted} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} /> : <p className="text-sm text-mut">No verified matches in the scanned window.</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-bold">Shortlist ({shortlisted.length})</h4>
+          <CollapseButton open={shortlistOpen} onToggle={toggleShortlist} label="Shortlist matches" controls={panelBodyId("jobs.shortlist.matches")} />
+        </div>
+        <CollapsibleBody id={panelBodyId("jobs.shortlist.matches")} open={shortlistOpen}>
+          {shortlisted.length ? <MatchRows items={shortlisted} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} /> : <p className="text-sm text-mut">No verified matches in the scanned window.</p>}
+        </CollapsibleBody>
       </section>
       <section aria-label="Needs review" className="space-y-2">
-        <h4 className="font-bold">Needs review ({needsReview.length})</h4>
-        {!!needsReview.length && <MatchRows items={needsReview} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} />}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-bold">Needs review ({needsReview.length})</h4>
+          <CollapseButton open={reviewOpen} onToggle={toggleReview} label="Needs review matches" controls={panelBodyId("jobs.shortlist.review")} />
+        </div>
+        <CollapsibleBody id={panelBodyId("jobs.shortlist.review")} open={reviewOpen}>
+          {!!needsReview.length && <MatchRows items={needsReview} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} />}
+        </CollapsibleBody>
       </section>
       <details className="space-y-2"><summary className="cursor-pointer font-bold">Rejected ({rejected.length})</summary>
         <MatchRows items={rejected} movedToReview={movedToReview} onReview={onReview} onMoveToReview={moveToReview} />
       </details>
     </>}
     <section aria-label="Job source freshness" className="space-y-1 border-t border-line/10 pt-3">
-      <h4 className="font-bold">Job source freshness</h4>
-      {status === null ? <p className="text-sm text-mut">Checking source status…</p> : status.length === 0 ? <p className="text-sm text-mut">Source status unavailable.</p> :
-        <ul className="grid gap-1 sm:grid-cols-2">
-          {status.map(source => <li key={source.source} className="text-sm text-fnt">
-            <b>{sourceLabel(source.source)}</b> · <span>{FEED_LABELS[source.state]}</span>
-            {source.succeededAt ? <p className="text-xs text-mut">Last successful refresh: {new Date(source.succeededAt).toLocaleString()}</p>
-              : source.attemptedAt && <p className="text-xs text-mut">Last attempt: {new Date(source.attemptedAt).toLocaleString()}</p>}
-          </li>)}
-        </ul>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-bold">Job source freshness</h4>
+        <CollapseButton open={freshnessOpen} onToggle={toggleFreshness} label="Job source freshness" controls={panelBodyId("jobs.shortlist.freshness")} />
+      </div>
+      <CollapsibleBody id={panelBodyId("jobs.shortlist.freshness")} open={freshnessOpen}>
+        {status === null ? <p className="text-sm text-mut">Checking source status…</p> : status.length === 0 ? <p className="text-sm text-mut">Source status unavailable.</p> :
+          <ul className="grid gap-1 sm:grid-cols-2">
+            {status.map(source => <li key={source.source} className="text-sm text-fnt">
+              <b>{sourceLabel(source.source)}</b> · <span>{FEED_LABELS[source.state]}</span>
+              {source.succeededAt ? <p className="text-xs text-mut">Last successful refresh: {new Date(source.succeededAt).toLocaleString()}</p>
+                : source.attemptedAt && <p className="text-xs text-mut">Last attempt: {new Date(source.attemptedAt).toLocaleString()}</p>}
+            </li>)}
+          </ul>}
+      </CollapsibleBody>
     </section>
     <section aria-label="Saved postings for manual review" className="space-y-2 border-t border-line/10 pt-3">
-      <h4 className="font-bold">Saved postings for manual review</h4>
-      <p className="text-sm text-fnt">Private link save · Manual review on the original site · No automatic submission. InterviewIQ does not fetch these Naukri or LinkedIn postings or ask the worker to open them.</p>
-      {canDiscover && <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void save(); }}>
-        <label htmlFor={label} className="text-sm">Naukri or LinkedIn posting URL
-          <input id={label} className="inp mt-1 block w-full" type="url" required maxLength={2048} value={url} disabled={busy} onChange={event => setUrl(event.target.value)} />
-        </label>
-        <button type="submit" className={btnGhost + btnSm} disabled={busy || !url.trim() || (saved === null && !savedError)}>Save for review only</button>
-      </form>}
-      {savedError && <p role="alert" className="text-sm text-warn">{savedError}</p>}
-      {savedMessage && <p role="status" className="text-sm text-fnt">{savedMessage}</p>}
-      {saved?.length === 0 && <p className="text-sm text-mut">No manual links saved yet.</p>}
-      {!!saved?.length && <ul className="space-y-1">{saved.map(item => <li className="text-sm" key={item.id}>
-        <a className="underline" href={item.jobUrl} target="_blank" rel="noopener noreferrer">View {item.portal === "linkedin" ? "LinkedIn" : "Naukri"} posting</a>
-        {" · "}<span className="text-mut">User-provided · unverified</span>
-        <p className="break-all text-xs text-mut">{item.jobUrl}</p>
-      </li>)}</ul>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-bold">Saved postings for manual review</h4>
+        <CollapseButton open={savedOpen} onToggle={toggleSaved} label="Saved postings for manual review" controls={panelBodyId("jobs.shortlist.saved")} />
+      </div>
+      <CollapsibleBody id={panelBodyId("jobs.shortlist.saved")} open={savedOpen}>
+        <p className="text-sm text-fnt">Private link save · Manual review on the original site · No automatic submission. InterviewIQ does not fetch these Naukri or LinkedIn postings or ask the worker to open them.</p>
+        {canDiscover && <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void save(); }}>
+          <label htmlFor={label} className="text-sm">Naukri or LinkedIn posting URL
+            <input id={label} className="inp mt-1 block w-full" type="url" required maxLength={2048} value={url} disabled={busy} onChange={event => setUrl(event.target.value)} />
+          </label>
+          <button type="submit" className={btnGhost + btnSm} disabled={busy || !url.trim() || (saved === null && !savedError)}>Save for review only</button>
+        </form>}
+        {savedError && <p role="alert" className="text-sm text-warn">{savedError}</p>}
+        {savedMessage && <p role="status" className="text-sm text-fnt">{savedMessage}</p>}
+        {saved?.length === 0 && <p className="text-sm text-mut">No manual links saved yet.</p>}
+        {!!saved?.length && <ul className="space-y-1">{saved.map(item => <li className="text-sm" key={item.id}>
+          <a className="underline" href={item.jobUrl} target="_blank" rel="noopener noreferrer">View {item.portal === "linkedin" ? "LinkedIn" : "Naukri"} posting</a>
+          {" · "}<span className="text-mut">User-provided · unverified</span>
+          <p className="break-all text-xs text-mut">{item.jobUrl}</p>
+        </li>)}</ul>}
+      </CollapsibleBody>
     </section>
   </section>;
 }

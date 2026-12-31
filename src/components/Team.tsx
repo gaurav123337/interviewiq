@@ -7,7 +7,7 @@ import {
   openTeamUpgradeLink, refresh, removeMember, selectTeam, subscribeTeams, type TeamsState
 } from "../services/teams";
 import { toast } from "../toast";
-import { btnDanger, btnGhost, btnOk, btnPrimary, btnSm, cardCls, Chip, EmptyState, Modal, ProgressBar } from "./ui";
+import { btnDanger, btnGhost, btnOk, btnPrimary, btnSm, cardCls, Chip, CollapsibleCard, EmptyState, Modal, ProgressBar } from "./ui";
 
 export function Team() {
   const { nav } = useApp();
@@ -90,8 +90,8 @@ export function Team() {
 
           {/* pending invites */}
           {ts.pending.length > 0 && (
-            <section className={`${cardCls} p-5`}>
-              <h2 className="text-[15px] font-extrabold">📨 You've been invited</h2>
+            <CollapsibleCard id="team.pending" label="You've been invited" className={`${cardCls} p-5`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+              title={<h2 className="text-[15px] font-extrabold">📨 You've been invited</h2>}>
               <div className="mt-3 space-y-2.5">
                 {ts.pending.map(p => (
                   <div key={p.teamId} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line/10 bg-wht/5 px-4 py-3">
@@ -113,13 +113,13 @@ export function Team() {
                   </div>
                 ))}
               </div>
-            </section>
+            </CollapsibleCard>
           )}
 
           {/* create team */}
           {ts.teams.length === 0 && (
-            <section className={`${cardCls} p-5`}>
-              <h2 className="text-[15px] font-extrabold">Create your first team</h2>
+            <CollapsibleCard id="team.create" label="Create your first team" className={`${cardCls} p-5`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+              title={<h2 className="text-[15px] font-extrabold">Create your first team</h2>}>
               <p className="mb-4 mt-1 text-[12.5px] text-mut">Start with a few seats — you can add more any time.</p>
               <div className="flex flex-wrap items-end gap-3">
                 <label className="min-w-[220px] flex-1">
@@ -142,26 +142,24 @@ export function Team() {
                   {busy ? <><span className="spinner" />…</> : "Create team"}
                 </button>
               </div>
-            </section>
+            </CollapsibleCard>
           )}
 
           {/* teams + roster */}
           {ts.teams.length > 0 && (
-            <section className={`${cardCls} p-5`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-[15px] font-extrabold">Your teams</h2>
-                <div className="flex flex-wrap gap-2">
-                  {ts.teams.map(t => (
-                    <button
-                      key={t.teamId}
-                      onClick={() => selectTeam(t.teamId)}
-                      className={`rounded-lg px-3 py-1.5 text-[12.5px] font-bold transition-all ${t.teamId === ts.activeTeamId ? "grad-bg text-white" : "border border-line/15 bg-wht/10 hover:bg-wht/20"}`}
-                    >
-                      {t.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            <CollapsibleCard id="team.teams" label="Your teams" className={`${cardCls} p-5`} headerClassName="flex flex-wrap items-center justify-between gap-3"
+              title={<h2 className="text-[15px] font-extrabold">Your teams</h2>}
+              actions={<div className="flex flex-wrap gap-2">
+                {ts.teams.map(t => (
+                  <button
+                    key={t.teamId}
+                    onClick={() => selectTeam(t.teamId)}
+                    className={`rounded-lg px-3 py-1.5 text-[12.5px] font-bold transition-all ${t.teamId === ts.activeTeamId ? "grad-bg text-white" : "border border-line/15 bg-wht/10 hover:bg-wht/20"}`}
+                  >
+                    {t.name}
+                  </button>
+                ))}
+              </div>}>
 
               {active && (
                 <div className="mt-4 space-y-4">
@@ -289,7 +287,7 @@ export function Team() {
                   )}
                 </div>
               )}
-            </section>
+            </CollapsibleCard>
           )}
 
           {ts.error && <p className="text-center text-[12.5px] text-bad">⚠️ {ts.error}</p>}

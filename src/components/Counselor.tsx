@@ -25,7 +25,7 @@ import { latestSignals, STAGE_META, type SkillSignal } from "../services/trendSi
 import { getCloudState, subscribeCloud } from "../services/cloud";
 import { useApp } from "../store";
 import { toast } from "../toast";
-import { btnGhost, btnPrimary, btnSm, cardCls, Chip } from "./ui";
+import { btnGhost, btnPrimary, btnSm, cardCls, Chip, CollapsibleCard } from "./ui";
 
 const BANDS: Band[] = ["junior", "mid", "senior", "staff", "principal", "cto"];
 
@@ -270,17 +270,15 @@ export function Counselor() {
       </div>
 
       {/* level-up delta */}
-      <section className={`${cardCls} mt-6 p-6`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[16px] font-extrabold">🚀 Level up: {BAND_LABEL[delta.currentBand]} → {BAND_LABEL[delta.targetBand]}</h2>
-          <button
+      <CollapsibleCard id="counselor.levelup" label="Level up" className={`${cardCls} mt-6 p-6`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+        title={<h2 className="text-[16px] font-extrabold">🚀 Level up: {BAND_LABEL[delta.currentBand]} → {BAND_LABEL[delta.targetBand]}</h2>}
+        actions={<button
             className={btnGhost + btnSm}
             onClick={exportReport}
             title="Printable skills-to-job report — gaps, plan and resources (Save as PDF)"
           >
             📄 Export PDF
-          </button>
-        </div>
+          </button>}>
         <p className="mt-1 text-[13px] text-mut">
           {profile?.years !== undefined
             ? `Based on your profile (${profile.years} yrs), you're at ${BAND_LABEL[delta.currentBand]}. Here's ONLY what changes on the way to ${BAND_LABEL[delta.targetBand]}.`
@@ -304,18 +302,17 @@ export function Counselor() {
             <pre className="mt-2 whitespace-pre-wrap font-mono text-[11.5px] text-fnt">{plan.join("\n")}</pre>
           </details>
         )}
-      </section>
+      </CollapsibleCard>
 
       {/* 90-day study plan */}
-      <section className={`${cardCls} mt-4 p-6`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+      <CollapsibleCard id="counselor.plan" label="90-day study plan" className={`${cardCls} mt-4 p-6`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+        title={<div>
             <h2 className="text-[16px] font-extrabold">📅 90-day study plan</h2>
             <p className="mt-0.5 text-[12.5px] text-mut">
               Weekly milestones from your gaps on the {track.name} path — packed to your availability, tracked offline.
             </p>
-          </div>
-          {study && (
+          </div>}
+        actions={study && (
             <div className="flex flex-wrap gap-2">
               <button
                 className={btnPrimary + btnSm}
@@ -332,8 +329,7 @@ export function Counselor() {
               <button className={btnGhost + btnSm} onClick={() => nav("planner")} title="Open the interview-date Planner">🗓️ Open Planner</button>
               <button className={btnGhost + btnSm} onClick={() => { clearStudyPlan(); setStudy(null); setProgress({}); }}>Clear</button>
             </div>
-          )}
-        </div>
+          )}>
 
         {!study ? (
           <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -374,7 +370,7 @@ export function Counselor() {
             <button className={`${btnGhost} mt-3`} onClick={() => { saveStudyPlan(study); toast("📅 Plan saved — it reopens here anytime"); }}>Save plan</button>
           </>
         )}
-      </section>
+      </CollapsibleCard>
 
       {/* skill path grouped by band */}
       {bands.map(band => {
@@ -383,11 +379,11 @@ export function Counselor() {
         const visible = gapsOnly ? rows : [...rows, ...owned];
         if (visible.length === 0) return null;
         return (
-          <section key={band} className={`${cardCls} mt-4 p-6`}>
-            <h3 className="mb-3 flex items-center gap-2 text-[15px] font-extrabold">
+          <CollapsibleCard key={band} id={`counselor.band.${band}`} label={`${BAND_LABEL[band]} skills`} className={`${cardCls} mt-4 p-6`} headerClassName="mb-3 flex flex-wrap items-center justify-between gap-2"
+            title={<h3 className="flex items-center gap-2 text-[15px] font-extrabold">
               {BAND_LABEL[band]} <span className="text-[11px] font-bold uppercase tracking-wider text-fnt">{band}</span>
               {!gapsOnly && owned.length > 0 && <Chip tone="ok">{owned.length} owned</Chip>}
-            </h3>
+            </h3>}>
             <div className="space-y-3">
               {visible.map(s => {
                 const isOwned = owned.includes(s);
@@ -440,16 +436,14 @@ export function Counselor() {
                 );
               })}
             </div>
-          </section>
+          </CollapsibleCard>
         );
       })}
 
       {community.length > 0 && (
-        <section className={`${cardCls} mt-4 p-6`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-[15px] font-extrabold">🤝 Community discovered</h3>
-            <button className="text-[12px] font-bold text-acc hover:underline" onClick={() => { window.location.hash = "sources"; nav("legal"); }}>Sources & credits ↗</button>
-          </div>
+        <CollapsibleCard id="counselor.community" label="Community discovered" className={`${cardCls} mt-4 p-6`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+          title={<h3 className="flex items-center gap-2 text-[15px] font-extrabold">🤝 Community discovered</h3>}
+          actions={<button className="text-[12px] font-bold text-acc hover:underline" onClick={() => { window.location.hash = "sources"; nav("legal"); }}>Sources & credits ↗</button>}>
           <p className="mt-0.5 text-[12.5px] text-mut">Recently approved finds from the discovery engine — every link human-reviewed.</p>
           <div className="mt-3 space-y-1.5">
             {community.map(r => (
@@ -460,7 +454,7 @@ export function Counselor() {
               </a>
             ))}
           </div>
-        </section>
+        </CollapsibleCard>
       )}
 
       <div className="pb-4 pt-6 text-center text-[12px] text-fnt">

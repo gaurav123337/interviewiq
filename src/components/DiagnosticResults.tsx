@@ -5,7 +5,7 @@ import { explainGap } from "../services/tutor";
 import { getProfile } from "../services/goal";
 import { useApp } from "../store";
 import { toast } from "../toast";
-import { btnGhost, btnOk, btnPrimary, btnSm, cardCls } from "./ui";
+import { btnGhost, btnOk, btnPrimary, btnSm, cardCls, CollapsibleCard } from "./ui";
 
 /** Shown by Results.tsx when the just-finished session was a skill diagnostic. */
 export function DiagnosticResults() {
@@ -61,8 +61,8 @@ export function DiagnosticResults() {
         </div>
       </div>
 
-      <div className={`${cardCls} mt-5 p-5`}>
-        <h3 className="text-[16px] font-extrabold">📊 Skill gaps</h3>
+      <CollapsibleCard id="diagnostic.skillGaps" label="Skill gaps" className={`${cardCls} mt-5 p-5`} headerClassName="flex flex-wrap items-center justify-between gap-2"
+        title={<h3 className="text-[16px] font-extrabold">📊 Skill gaps</h3>}>
         <p className="mb-4 text-[13px] text-mut">Coverage per skill (self-assessment in brackets). Weak skills feed the roadmap's P0 topics.</p>
         <div className="space-y-2.5">
           {profile.skills.filter(s => s.measured !== undefined).map(s => {
@@ -97,7 +97,7 @@ export function DiagnosticResults() {
         {weak.length > 0 && !aiAvailable() && (
           <p className="mt-3 text-[12px] text-fnt">💡 Add an AI key in Settings to get an explanation of why each gap matters.</p>
         )}
-      </div>
+      </CollapsibleCard>
     </div>
   );
 }

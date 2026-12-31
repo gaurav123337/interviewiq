@@ -1,4 +1,4 @@
-import { cardCls, btnGhost, btnPrimary, btnSm } from "../ui";
+import { cardCls, btnGhost, btnPrimary, btnSm, CollapseButton, CollapsibleBody, panelBodyId, useCollapsed } from "../ui";
 import type { CareerProfile } from "../../types";
 import { defaultCareerProfile } from "../../services/jobs";
 import { TagInput } from "./TagInput";
@@ -20,13 +20,17 @@ export function CareerProfileCard({
   save,
   addSuggestedSkill,
 }: CareerProfileCardProps) {
+  const [open, toggle] = useCollapsed("jobs.careerProfile");
   return (
     <div className={`${cardCls} mt-5 overflow-hidden`}>
-      <div className="border-b border-line/10 p-5">
-        <h3 className="text-[14.5px] font-extrabold">🧑‍💼 Career profile</h3>
-        <p className="mt-0.5 text-[11.5px] text-fnt">Fill this once — the matcher compares it against every job's required skills. Save anytime; synced to your account when signed in.</p>
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line/10 p-5">
+        <div>
+          <h3 className="text-[14.5px] font-extrabold">🧑‍💼 Career profile</h3>
+          <p className="mt-0.5 text-[11.5px] text-fnt">Fill this once — the matcher compares it against every job's required skills. Save anytime; synced to your account when signed in.</p>
+        </div>
+        <CollapseButton open={open} onToggle={toggle} label="Career profile" controls={panelBodyId("jobs.careerProfile")} />
       </div>
-      <div className="grid gap-4 p-5 sm:grid-cols-2">
+      <CollapsibleBody id={panelBodyId("jobs.careerProfile")} open={open} className="grid gap-4 p-5 sm:grid-cols-2">
         <label className="block sm:col-span-2">
           <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-mut">Headline</span>
           <input className="inp" placeholder="e.g. Senior Frontend Engineer (React + TypeScript)" value={profile?.headline ?? ""}
@@ -83,7 +87,7 @@ export function CareerProfileCard({
             onChange={e => setProfile(p => p ? { ...p, summary: e.target.value } : p)} />
           <span className="mt-1 block text-[10.5px] text-mut">✏️ Extracted from your resume — edit freely; your edits survive re-uploads.</span>
         </label>
-      </div>
+      </CollapsibleBody>
       <div className="flex items-center justify-between gap-3 border-t border-line/10 px-5 py-3.5">
         <span className="text-[11.5px] text-fnt">{profile ? `${profile.skills.length} skills · ${profile.targetTitles.length} target titles` : "No profile yet — prefill from your diagnostic or fill it in."}</span>
         <button className={btnPrimary + btnSm} onClick={save} disabled={saving || !profile}>💾 Save profile</button>
